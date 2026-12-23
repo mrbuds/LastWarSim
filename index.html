@@ -150,7 +150,7 @@ function reportOf(file) {
   return content ? bytesOf(content) : null;
 }
 
-function pveSquads(root, uid) {
+function pveSquads(root, uid, wanted = () => false) {
   const duels = [];
   let type = 0, combined = false;
   for (const [n, v] of fields(root)) {
@@ -163,24 +163,29 @@ function pveSquads(root, uid) {
     const players = [], raw = [];
     let time = 0, kind = 0;
     for (const [n, v] of fields(duel)) { if (n === 6) players.push(v); else if (n === 8) raw.push(v); else if (n === 3) time = v; else if (n === 2) kind = v; }
-    if (players.length < 2 || !(first(players[1], 8) > 0)) continue;
+    if (players.length < 2) continue;
+    const pvp = !(first(players[1], 8) > 0);
+    if (pvp && !wanted(raw.filter((u) => first(u, 3) <= 5).map((u) => first(u, 1)))) continue;
     const me = readPlayer(players[0]);
     if (uid && me.uid !== uid) continue;
     const units = raw.filter((u) => { const i = first(u, 3); return i <= 5 || i === 11 || i === 13; }).map(readUnit);
     const team = [1, 2, 3, 4, 5].map((i) => units.find((u) => u.index === i));
     if (!team.every((u) => u && u.hp && Object.keys(u.stats).length)) continue;
     if (me.progress) for (const [n, v] of fields(me.progress)) if (n === 10) { const [id, x] = pair(v); me.bonus[id] = float(x); }
-    out.push({ time, type: kind || type, uid: me.uid, name: me.name, bonus: me.bonus, team, lord: units.find((u) => u.index === 13) || null, drone: units.find((u) => u.index === 11) || null });
+    out.push({ pvp, time, type: kind || type, uid: me.uid, name: me.name, bonus: me.bonus, team, lord: units.find((u) => u.index === 13) || null, drone: units.find((u) => u.index === 11) || null });
   }
   return out;
 }
 
-const emptyAccount = (uid) => ({ version: 3, uid, name: '', newest: 0, heroes: {}, teams: {}, lord: null, drones: {}, bonus: {} });
+const emptyAccount = (uid) => ({ version: 3, uid, name: '', newest: 0, heroes: {}, teams: {}, lord: null, drones: {}, bonus: {}, stock: {} });
 const pieceKey = (p) => p.id + '/' + p.level + '/' + p.stars;
 
 function merge(account, squad) {
   const ids = squad.team.map((u) => u.hero), key = [...ids].sort((a, b) => a - b).join('-');
   let fresh = false;
+  const worn = {}, stock = account.stock || (account.stock = {});
+  for (const p of squad.team.flatMap((u) => u.gear)) worn[pieceKey(p)] = (worn[pieceKey(p)] || 0) + 1;
+  for (const [k, n] of Object.entries(worn)) stock[k] = Math.max(stock[k] || 0, n);
   for (const u of squad.team) {
     const known = account.heroes[u.hero];
     if (known && squad.time <= known.time) for (const p of known.gear) {
@@ -199,6 +204,12 @@ function merge(account, squad) {
   if (squad.time >= account.newest) { account.newest = squad.time; account.name = squad.name; account.bonus = squad.bonus; }
   return fresh;
 }
+
+function mergeDuel(duels, squad) {
+  const ids = squad.team.map((u) => u.hero);
+  for (const u of squad.team) if (!duels[u.hero] || squad.time > duels[u.hero].time) duels[u.hero] = { time: squad.time, type: squad.type, pvp: true, team: ids, slot: u.index, lord: !!squad.lord, level: u.level, rank: u.rank, hp: u.hp, troops: u.troops, skills: u.skills, stats: u.stats, gear: u.gear };
+}
+function settle(account, duels) { for (const [h, u] of Object.entries(duels)) if (!account.heroes[h] || u.time > account.heroes[h].time + 864e5) account.heroes[h] = u; }
 
 function bestTeams(account, count = 3) {
   const used = new Set(), out = [];
@@ -249,22 +260,20 @@ async function zipEntries(blob) {
 
 const accountOf = (path) => (path.match(/(?:^|\/)(\d{10,20})\/[^/]+$/) || [])[1] || '';
 
-async function scan(entries, account, { quiet = 150, max = 3000, days = 30, progress = () => {}, cancelled = () => false } = {}) {
+async function scan(entries, account, { days = 30, progress = () => {}, cancelled = () => false } = {}) {
   const files = [...entries].sort((a, b) => b.time - a.time), limit = files.length ? files[0].time - days * 864e5 : 0;
-  const seen = { read: 0, squads: 0, total: files.length, unreadable: 0, reason: 'end' };
-  let calm = 0;
+  const seen = { read: 0, squads: 0, total: files.length, unreadable: 0, reason: 'end' }, duels = {}, wanted = (ids) => ids.some((h) => !account.heroes[h] && !duels[h]);
   for (const file of files) {
     if (cancelled()) { seen.reason = 'cancelled'; break; }
-    if (seen.read >= max || file.time < limit) { seen.reason = 'limit'; break; }
-    if (calm >= quiet && bestTeams(account).length >= 3) { seen.reason = 'enough'; break; }
+    if (file.time < limit) { seen.reason = 'limit'; break; }
     seen.read++;
     try {
       const root = reportOf(await file.read());
-      for (const squad of root ? pveSquads(root, account.uid) : []) { seen.squads++; if (squad.time < 1e12) squad.time = file.time; if (!account.uid) account.uid = squad.uid; calm = merge(account, squad) ? 0 : calm + 1; }
+      for (const squad of root ? pveSquads(root, account.uid, wanted) : []) { if (squad.time < 1e12) squad.time = file.time; if (!account.uid) account.uid = squad.uid; if (squad.pvp) mergeDuel(duels, squad); else { seen.squads++; merge(account, squad); } }
     } catch { seen.unreadable++; }
     if (seen.read % 25 === 0) await progress(seen);
   }
-  return seen;
+  settle(account, duels); return seen;
 }
 
 function ownedPieces(account) {
@@ -276,6 +285,10 @@ function ownedPieces(account) {
     const later = out.find((q) => !q.taken && q.owner !== p.owner && q.id === p.id && q.level >= p.level && q.stars >= p.stars && (q.since > p.time || substitutes(p.owner, q.owner)));
     if (later) later.taken = true; else out.push(p);
   }
+  const parts = (key) => { const [id, level, stars] = key.split('/').map(Number); return { id, level, stars }; };
+  const became = (p, q) => (q.id === p.id && q.stars >= p.stars || q.id === p.id + 100000 && p.id >= 400000) && q.level >= p.level;
+  for (const [p, n] of Object.entries(account.stock || {}).map(([k, n]) => [parts(k), n]).sort(([a], [b]) => b.id - a.id || b.level - a.level || b.stars - a.stars))
+    for (let left = n - out.filter((q) => became(p, q)).length; left > 0; left--) out.push({ ...p, owner: 0 });
   return out.map((p) => ({ key: pieceKey(p), slot: Math.floor(p.id / 100) % 10, owner: p.owner }));
 }
 
@@ -288,17 +301,17 @@ if (typeof module !== 'undefined') module.exports = { reportOf, pveSquads, empty
 <script>
 'use strict';
 const T = {
-  fr: { title: 'LastWarSim', data: 'Mon compte et mes combats', wait: 'Une recherche tourne : attendez qu’elle finisse ou arrêtez-la.', private: 'Rien n’est envoyé : les fichiers sont lus sur cet appareil et seules les infos de votre compte restent dans ce navigateur.', others: 'Autres héros vus au combat', missing: 'Héros jamais vus', missingHelp: 'Absents des combats lus. Pour les ajouter, attaquez un monstre avec eux, ouvrez la liste des courriers, puis refaites l’import.',
+  fr: { title: 'LastWarSim', data: 'Mon compte et mes combats', wait: 'Une recherche tourne : attendez qu’elle finisse ou arrêtez-la.', private: 'Rien n’est envoyé : les fichiers sont lus sur cet appareil et seules les infos de votre compte restent dans ce navigateur.', others: 'Autres héros vus au combat', missing: 'Héros jamais vus', missingHelp: 'Absents des combats lus. Pour les ajouter, attaquez un monstre avec eux, ouvrez la liste des courriers, puis refaites l’import. Les Archives de combat des Code Boss ne font pas partie de ces fichiers : la page ne peut pas les lire.',
     save: 'Exporter mes données', wipe: 'Tout supprimer', how: 'Importer mes combats (PC)', step1: 'Dans le jeu, attaquez un monstre avec chacune de vos équipes de cinq héros, puis ouvrez la liste des courriers de combat. Les combats du dernier mois comptent aussi.', step2: 'Collez cette adresse dans la barre de l’Explorateur Windows :', copy: 'Copier', step3: 'Clic droit sur le dossier MailContents, « Compresser », puis déposez le zip ici. Déposer le dossier lui-même marche aussi, et c’est plus rapide.',
     drop: 'Déposez ici le zip ou le dossier MailContents', pickZip: 'Choisir le zip', pickDir: 'Choisir le dossier', load: 'Reprendre un export', choose: 'Plusieurs comptes trouvés :', read: 'Lire ce compte', stop: 'Arrêter', copied: 'Copié',
-    listing: 'Lecture du sommaire…', reading: '{0} fichiers lus sur {1}, {2} équipes PvE trouvées…', done: 'Terminé : {0} fichiers lus sur {1}, {2} équipes PvE.', enough: 'Lecture arrêtée, les fichiers suivants n’apprenaient plus rien.', few: 'Moins de trois équipes trouvées : attaquez un monstre avec les équipes qui manquent.',
+    listing: 'Lecture du sommaire…', reading: '{0} fichiers lus sur {1}, {2} équipes PvE trouvées…', done: 'Terminé : {0} fichiers lus sur {1}, {2} équipes PvE.', few: 'Moins de trois équipes trouvées : attaquez un monstre avec les équipes qui manquent.',
     none: 'Aucune équipe de cinq héros contre un monstre dans ces fichiers.', nofile: 'Aucun rapport de combat (.bin) ici. Vérifiez qu’il s’agit du dossier MailContents.', bad: 'Ce fichier n’a pas pu être lu.', badJson: 'Ce fichier n’est pas un export de cette page.', storage: 'Le navigateur a refusé d’enregistrer : exportez vos données avant de fermer.',
     who: 'Compte de {0}', summary: '{0} héros, {1} pièces portées, {2} jeux de puces. Dernier combat : {3}.', team: 'Équipe {0}, vue le {1} ({2} combats)', level: 'niv. {0}', loading: 'Chargement du moteur…', needWeb: 'La simulation demande une page hébergée ; ouverte comme simple fichier, seul l’import marche.', simBad: 'Le moteur n’a pas pu calculer ces équipes.',
             sure: 'Supprimer toutes les données de cette page dans ce navigateur ?', all: 'Tous les héros or ont été vus.', count: '{0} ({1} rapports)' },
-  en: { title: 'LastWarSim', data: 'My account and battles', wait: 'A search is running: wait for it to finish or stop it.', private: 'Nothing is sent: files are read on this device and only your own account data stays in this browser.', others: 'Other heroes seen in battle', missing: 'Heroes never seen', missingHelp: 'Not found in the battles read. To add them, attack a monster with them, open the mail list, then import again.',
+  en: { title: 'LastWarSim', data: 'My account and battles', wait: 'A search is running: wait for it to finish or stop it.', private: 'Nothing is sent: files are read on this device and only your own account data stays in this browser.', others: 'Other heroes seen in battle', missing: 'Heroes never seen', missingHelp: 'Not found in the battles read. To add them, attack a monster with them, open the mail list, then import again. Code Boss battle archives are not part of these files: the page cannot read them.',
     save: 'Export my data', wipe: 'Delete everything', how: 'Import my battles (PC)', step1: 'In the game, attack a monster with each of your five-hero squads, then open the battle mail list. Battles from the last month count too.', step2: 'Paste this address into the Windows Explorer bar:', copy: 'Copy', step3: 'Right-click the MailContents folder, choose “Compress”, then drop the zip here. Dropping the folder itself also works and is faster.',
     drop: 'Drop the zip or the MailContents folder here', pickZip: 'Choose the zip', pickDir: 'Choose the folder', load: 'Load an export', choose: 'Several accounts found:', read: 'Read this account', stop: 'Stop', copied: 'Copied',
-    listing: 'Reading the file list…', reading: '{0} of {1} files read, {2} PvE squads found…', done: 'Done: {0} of {1} files read, {2} PvE squads.', enough: 'Stopped because further files added nothing new.', few: 'Fewer than three squads found: attack a monster with the missing ones.',
+    listing: 'Reading the file list…', reading: '{0} of {1} files read, {2} PvE squads found…', done: 'Done: {0} of {1} files read, {2} PvE squads.', few: 'Fewer than three squads found: attack a monster with the missing ones.',
     none: 'No five-hero squad against a monster in these files.', nofile: 'No battle report (.bin) here. Check that this is the MailContents folder.', bad: 'This file could not be read.', badJson: 'This file is not an export from this page.', storage: 'The browser refused to save: export your data before closing.',
     who: '{0}’s account', summary: '{0} heroes, {1} worn pieces, {2} chip sets. Last battle: {3}.', team: 'Squad {0}, seen {1} ({2} battles)', level: 'lv. {0}', loading: 'Loading the engine…', needWeb: 'Simulation needs a hosted page; opened as a plain file, only the import works.', simBad: 'The engine could not compute these squads.',
             sure: 'Delete all data of this page in this browser?', all: 'Every gold hero has been seen.', count: '{0} ({1} reports)' },
@@ -322,7 +335,7 @@ function render() {
   $('account').hidden = $('sim').hidden = !account;
   if (!account) { if (loaded) $('data').open = true; return; }
   accountChanged(false);
-  const teams = bestTeams(account), shown = new Set(teams.flatMap((x) => x.heroes)), heroes = Object.entries(account.heroes);
+  const teams = bestTeams(account), shown = new Set(teams.flatMap((x) => x.heroes)), heroes = Object.entries(account.heroes).filter(([h]) => HEROES[h]);
   $('who').textContent = t('who', account.name || account.uid);
   $('summary').textContent = t('summary', heroes.length, new Set(teams.flatMap((x) => x.heroes.flatMap((h) => account.heroes[h].gear.map((p, i) => h + ':' + i)))).size, Object.keys(account.drones).length, date(account.newest));
   $('teams').replaceChildren(...teams.map((x, i) => { const box = el('div', 'team'), list = el('div', 'heroes'); box.append(el('strong', '', t('team', i + 1, date(x.time), x.fights)), list); list.append(...x.heroes.map((h) => heroTag(h, t('level', account.heroes[h].level)))); return box; }));
@@ -351,11 +364,12 @@ async function read(uid, entries) {
   const old = await store('readonly', (s) => s.get(fresh.uid)).catch(() => null);
   if (old) {
     for (const part of ['heroes', 'teams', 'drones']) for (const [k, v] of Object.entries(old[part])) if (!fresh[part][k] || v.time > fresh[part][k].time) fresh[part][k] = v;
+    for (const [k, n] of Object.entries(old.stock || {})) fresh.stock[k] = Math.max(fresh.stock[k] || 0, n);
     if (old.newest > fresh.newest) { fresh.newest = old.newest; fresh.bonus = old.bonus; fresh.name = old.name; }
     if (old.lord && (!fresh.lord || old.lord.time > fresh.lord.time)) fresh.lord = old.lord;
   }
   account = fresh;
-  say(t('done', seen.read, seen.total, seen.squads) + ' ' + (bestTeams(account).length < 3 ? t('few') : seen.reason === 'enough' ? t('enough') : ''));
+  say(t('done', seen.read, seen.total, seen.squads) + ' ' + (bestTeams(account).length < 3 ? t('few') : ''));
   await accountChanged(true); render(); await keep();
 }
 
@@ -406,8 +420,8 @@ const STOP = new Error('stop');
 const GAIN = 0.001, BEAM = 4, PLACED = 10, CLIMBED = 4, MERGED = 8;
 const stateKey = (x) => JSON.stringify(x), groupKey = (team) => [...team].sort((a, b) => a - b).join();
 
-function searchSpace(account, gear, typeOf, mine) {
-  const heroes = Object.keys(account.heroes).map(Number).filter((h) => account.heroes[h].team.every((x) => account.heroes[x])).sort((a, b) => a - b);
+function searchSpace(account, gear, typeOf, mine, proposed = () => true) {
+  const heroes = Object.keys(account.heroes).map(Number).filter((h) => proposed(h) && account.heroes[h].team.every((x) => account.heroes[x])).sort((a, b) => a - b);
   const drones = Object.keys(account.drones).sort(), pieces = ownedPieces(account), stock = {};
   for (const p of pieces) stock[p.key] = (stock[p.key] || 0) + 1;
   const parts = (key) => key.split('/').map(Number), slotOf = (key) => Math.floor(parts(key)[0] / 100) % 10 - 1;
@@ -727,7 +741,7 @@ async function launch(full) {
     crew = state.crew = await hire(prefs.power, tick); await crew.failed; say2(L(STAGES.teams));
     const current = mine.map((x, i) => ({ team: x.heroes, drone: x.drone, worn: x.heroes.map(wornNow), current: i + 1 })), base = (await crew.run({ target: goal, fever, teams: current.map(asState) }, current.length));
     const perfect = base.some((f) => flawless(goal, f)); let finished = true, best = [];
-    if (full && !perfect) { finished = (await searchTeams(searchSpace(account, GEAR, typeOf, mine.map((x) => [x.heroes, x.drone])), evaluate, step)).finished; best = [...live.values()].sort(byRank(goal.kind)).slice(0, TOP); }
+    if (full && !perfect) { finished = (await searchTeams(searchSpace(account, GEAR, typeOf, mine.map((x) => [x.heroes, x.drone]), (h) => (HEROES[h] || [])[2] >= 5), evaluate, step)).finished; best = [...live.values()].sort(byRank(goal.kind)).slice(0, TOP); }
     const wanted = [...best, ...current], halted = state.halted; step('spread'); state.halted = false;
     const details = await Promise.all(wanted.map((r) => ask({ detail: true, teams: [asState(r)] }, 1))), rows = [];
     const drawn = halted ? null : await Promise.all(wanted.map(async (r) => (await Promise.all(Array.from({ length: DRAWN / CHUNK }, (_, n) => ask({ teams: [asState(r)], seeds: Array.from({ length: CHUNK }, (_, k) => 100 + n * CHUNK + k) }, CHUNK, () => state.halted)))).flatMap((x) => x[0]))).catch((e) => { if (e !== STOP) throw e; return null; });
