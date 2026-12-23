@@ -13,7 +13,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
   main { max-width: 1080px; margin: 0 auto; padding: 16px 16px 48px; }
-  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
   .brand { display: flex; align-items: center; gap: 16px; min-width: 0; } .brand img { width: 88px; height: 88px; flex: none; }
   h1 { font-size: 32px; line-height: 1.2; margin: 4px 0; } @media (max-width: 600px) { .brand { gap: 12px; } .brand img { width: 64px; height: 64px; } h1 { font-size: 24px; } }
   h2 { font-size: 16px; margin: 24px 0 8px; }
@@ -50,7 +50,7 @@
   .tile { position: relative; width: 44px; height: 54px; border-radius: 5px; border: 1px solid #1b1b1b; display: flex; flex-direction: column; align-items: center; } .tile.empty { border: 1px dashed #666; } .tile b { font-size: 10px; line-height: 13px; text-shadow: 1px 1px #000; } .tile .pic { margin-top: -1px; } .stars { display: flex; gap: 2px; margin-top: 0; } .stars i { width: 6px; height: 6px; border-radius: 50%; background: #4a3510; border: 1px solid #1b1b1b; } .stars i.lit { background: #ffd23f; }
   #plot { position: relative; } #plot svg { display: block; touch-action: pan-y; } #plot text { fill: var(--text); font-size: 11px; } .grid { stroke: #80848e; stroke-width: 1; } .mark { stroke: var(--text); stroke-dasharray: 4 3; }
   .tip { position: absolute; top: 44px; background: #15181c; border: 1px solid #80848e; border-radius: 6px; padding: 5px 9px; font-size: 12px; white-space: pre-line; pointer-events: none; max-width: 60%; } #verdict { white-space: pre-line; font-weight: 600; font-size: 14px; }
-  #data > summary { font-size: 16px; font-weight: 600; margin-top: 20px; } #data { font-size: inherit; }
+  body:not(.home) #data { background: #20252b; border: 1px solid var(--line); border-radius: 10px; padding: 0 16px 12px; margin: 10px 0; } #openData::after { content: ' ▾'; } #openData[aria-expanded=true]::after { content: ' ▴'; } header .row { justify-content: flex-end; margin: 0; }
   @media (max-width: 760px) { .line { flex-wrap: wrap; gap: 6px 10px; } .left { flex: 1 1 100%; } .spread { flex: 1 1 100%; } label { white-space: normal; } .tip { max-width: 75%; } }
   @media (max-width: 560px) { #cards { gap: 4px; } .card { padding: 4px 2px; min-height: 0; text-align: center; } .figure { zoom: .66; } }
   body:not(.home) .brand img { width: 44px; height: 44px; } body:not(.home) h1 { font-size: 22px; } .pitch { font-size: 17px; max-width: 110ch; }
@@ -61,27 +61,9 @@
 </head>
 <body>
 <main>
-  <header><div class="brand"><img src="logo.svg" alt="" width="88" height="88"><h1 data-t="title"></h1></div><select id="lang" aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="es">Español</option><option value="ko">한국어</option><option value="vi">Tiếng Việt</option></select></header>
+  <header><div class="brand"><img src="logo.svg" alt="" width="88" height="88"><h1 data-t="title"></h1></div><div class="row"><button id="openData" type="button" aria-controls="data" data-t="data"></button><select id="lang" aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="es">Español</option><option value="ko">한국어</option><option value="vi">Tiếng Việt</option></select></div></header>
   <section id="welcome" hidden><p class="pitch" data-t="pitch"></p><h2 data-t="sample"></h2><div id="sampleRows"></div><div class="legend" id="sampleLegend"></div></section>
-  <section id="sim" hidden>
-    <div id="tabs" role="tablist"></div>
-    <div id="controls"></div>
-    <p id="status2" role="status" aria-live="polite"></p><progress id="progress" max="1" value="0" hidden></progress><p class="muted" id="detailLine"></p>
-    <p id="pick"></p>
-    <div id="result" hidden>
-      <h2 id="head"></h2><div id="found"></div><div class="legend" id="legend"></div>
-      <section id="curveBox" hidden><h2 id="curveTitle"></h2><div class="row" id="curveChoice"></div><p id="verdict"></p><p class="muted" id="curveNote"></p><div id="plot"></div></section>
-      <h2 id="detailTitle"></h2><div id="cards"></div><p class="muted" id="stale"></p>
-    </div>
-  </section>
-  <details id="data"><summary data-t="data"></summary>
-  <section id="account" hidden>
-    <h2 id="who"></h2><p id="summary"></p>
-    <div id="teams"></div>
-    <h2 data-t="others"></h2><div id="others" class="heroes"></div>
-    <h2 data-t="missing"></h2><p class="muted" data-t="missingHelp"></p><div id="missing" class="heroes"></div>
-    <div class="row"><button id="save" data-t="save"></button><button id="wipe" data-t="wipe"></button></div>
-  </section>
+  <div id="data" hidden>
   <section>
     <h2 data-t="how"></h2>
     <p data-t="needPc"></p><p class="muted" data-t="private"></p>
@@ -97,7 +79,25 @@
     <div class="row" id="choice" hidden><span data-t="choose"></span><select id="which"></select><button class="primary" id="go" data-t="read"></button></div>
     <p id="status" role="status" aria-live="polite"></p><button id="stop" data-t="stop" hidden></button>
   </section>
-  </details>
+  <section id="account" hidden>
+    <h2 id="who"></h2><p id="summary"></p>
+    <div id="teams"></div>
+    <h2 data-t="others"></h2><div id="others" class="heroes"></div>
+    <h2 data-t="missing"></h2><p class="muted" data-t="missingHelp"></p><div id="missing" class="heroes"></div>
+    <div class="row"><button id="save" data-t="save"></button><button id="wipe" data-t="wipe"></button></div>
+  </section>
+  </div>
+  <section id="sim" hidden>
+    <div id="tabs" role="tablist"></div>
+    <div id="controls"></div>
+    <p id="status2" role="status" aria-live="polite"></p><progress id="progress" max="1" value="0" hidden></progress><p class="muted" id="detailLine"></p>
+    <p id="pick"></p>
+    <div id="result" hidden>
+      <h2 id="head"></h2><div id="found"></div><div class="legend" id="legend"></div>
+      <section id="curveBox" hidden><h2 id="curveTitle"></h2><div class="row" id="curveChoice"></div><p id="verdict"></p><p class="muted" id="curveNote"></p><div id="plot"></div></section>
+      <h2 id="detailTitle"></h2><div id="cards"></div><p class="muted" id="stale"></p>
+    </div>
+  </section>
 </main>
 <script>const HEROES = {"40006": ["Scarlett", "tank", 4, 1], "40007": ["Elsa", "missile", 4, 1], "40008": ["Farhad", "tank", 4, 1], "40009": ["Richard", "tank", 4, 1], "40010": ["Mason", "tank", 4, 1], "40011": ["Kepler", "tank", 5, 0], "40012": ["Violet", "tank", 4, 1], "40013": ["Braz", "missile", 4, 1], "40014": ["Yuriko", "missile", 5, 0], "40015": ["Cage", "air", 4, 1], "40016": ["Maxwell", "air", 4, 1], "40017": ["Stael", "air", 4, 0], "40018": ["Venom", "missile", 4, 1], "40019": ["Sarah", "air", 4, 1], "40020": ["Monica", "tank", 4, 1], "50006": ["Murphy", "tank", 5, 1], "50007": ["Williams", "tank", 5, 1], "50008": ["Marshall", "tank", 5, 1], "50009": ["Kimberly", "tank", 5, 1], "50010": ["Stetmann", "tank", 5, 1], "50011": ["Ember", "tank", 5, 0], "50012": ["Colosse", "tank", 5, 0], "50013": ["McGregor", "missile", 5, 1], "50014": ["Fiona", "missile", 5, 1], "50015": ["Swift", "missile", 5, 1], "50016": ["Tesla", "missile", 5, 1], "50017": ["DVA", "air", 5, 1], "50018": ["Skyler", "air", 5, 1], "50019": ["Carlie", "air", 5, 1], "50020": ["Morrison", "air", 5, 1], "50021": ["Lucius", "air", 5, 1], "50022": ["Adam", "missile", 5, 1], "50023": ["Mason", "tank", 5, 0], "50024": ["Kim Minseo", "tank", 5, 0], "50025": ["Violet", "tank", 5, 0], "50026": ["Scarlett", "tank", 5, 1], "50027": ["Sarah", "air", 5, 1], "50028": ["Venom", "missile", 5, 1], "50029": ["Braz", "missile", 5, 1]};
 if (typeof module !== 'undefined') module.exports = { HEROES };
@@ -342,11 +342,14 @@ const date = (ms) => new Date(ms).toLocaleDateString(lang, { day: 'numeric', mon
 const nameOf = (h) => ((NAMES[lang] || {}).heroes || {})[h] || (HEROES[h] || ['#' + h])[0];
 function heroTag(id, note) { const h = HEROES[id] || ['#' + id, '', 0], e = el('span', 'hero ' + h[1], nameOf(id) + ' '); if (note) e.append(el('small', '', note)); return e; }
 
+const showData = (open) => { $('data').hidden = !open; $('openData').setAttribute('aria-expanded', open); };
+function landed(message) { say(message); showData(false); localStorage.setItem('data', 'closed'); $('status2').textContent = message; }
+
 function render() {
   document.documentElement.lang = lang; $('lang').value = lang;
   document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.dataset.t); });
-  $('account').hidden = $('sim').hidden = !account; $('welcome').hidden = !!account || !loaded; $('data').firstElementChild.hidden = !account; document.body.classList.toggle('home', !account);
-  if (!account) { if (loaded) { $('data').open = true; drawSample(); } return; }
+  $('account').hidden = $('sim').hidden = !account; $('welcome').hidden = !!account || !loaded; $('openData').hidden = !account; document.body.classList.toggle('home', !account);
+  if (!account) { if (loaded) { showData(true); drawSample(); } return; }
   accountChanged(false);
   const teams = bestTeams(account), shown = new Set(teams.flatMap((x) => x.heroes)), heroes = Object.entries(account.heroes).filter(([h]) => HEROES[h]);
   $('who').textContent = t('who', account.name || account.uid);
@@ -382,13 +385,12 @@ async function read(uid, entries) {
     if (old.lord && (!fresh.lord || old.lord.time > fresh.lord.time)) fresh.lord = old.lord;
   }
   account = fresh;
-  say(t('done', seen.read, seen.total, seen.squads) + ' ' + (bestTeams(account).length < 3 ? t('few') : ''));
-  await accountChanged(true); render(); await keep();
+  await accountChanged(true); render(); landed(t('done', seen.read, seen.total, seen.squads) + ' ' + (bestTeams(account).length < 3 ? t('few') : '')); await keep();
 }
 
 const single = (file, path) => ({ path: path || file.name, time: file.lastModified, read: async () => new Uint8Array(await file.arrayBuffer()) });
 async function fromFiles(files) {
-  say(t('listing'));
+  showData(true); say(t('listing'));
   try {
     const out = [];
     for (const f of files) { if (/\.zip$/i.test(f.name)) out.push(...await zipEntries(f)); else if (/\.bin$/i.test(f.name)) out.push(single(f, f.webkitRelativePath)); }
@@ -396,7 +398,7 @@ async function fromFiles(files) {
   } catch { $('stop').hidden = true; say(t('bad')); }
 }
 async function fromDrop(items) {
-  say(t('listing'));
+  showData(true); say(t('listing'));
   const roots = [...items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean), files = [];
   const walk = async (entry) => {
     if (entry.isFile) { if (/\.(bin|zip)$/i.test(entry.name)) files.push([entry, await new Promise((ok, ko) => entry.file(ok, ko))]); return; }
@@ -412,8 +414,8 @@ async function fromDrop(items) {
 }
 
 $('lang').onchange = (e) => { lang = e.target.value; localStorage.setItem('lang', lang); if (!state.running) $('status2').textContent = $('detailLine').textContent = ''; render(); };
-$('data').open = localStorage.getItem('data') === 'open';
-$('data').firstElementChild.onclick = () => localStorage.setItem('data', $('data').open ? 'closed' : 'open');
+$('openData').onclick = () => { showData($('data').hidden); localStorage.setItem('data', $('data').hidden ? 'closed' : 'open'); };
+showData(localStorage.getItem('data') === 'open');
 $('copy').onclick = async () => { const p = $('path'); try { await navigator.clipboard.writeText(p.textContent); $('copy').textContent = t('copied'); } catch { getSelection().selectAllChildren(p); } };
 for (const [button, input] of [['pickZip', 'zip'], ['pickDir', 'dir'], ['load', 'json']]) $(button).onclick = () => $(input).click();
 for (const id of ['zip', 'dir']) $(id).onchange = (e) => { const list = [...e.target.files]; e.target.value = ''; fromFiles(list); };
@@ -422,7 +424,7 @@ $('stop').onclick = () => { stopped = true; };
 $('json').onchange = async (e) => {
   const file = e.target.files[0]; e.target.value = '';
   if (state.running) return say(t('wait'));
-  try { const a = JSON.parse(await file.text()); if (a.version !== 3 || !a.uid || !a.heroes || !a.teams || !a.drones) throw 0; account = a; await accountChanged(true); render(); say(''); await keep(); } catch { say(t('badJson')); }
+  try { const a = JSON.parse(await file.text()); if (a.version !== 3 || !a.uid || !a.heroes || !a.teams || !a.drones) throw 0; account = a; await accountChanged(true); render(); landed(''); await keep(); } catch { say(t('badJson')); }
 };
 $('save').onclick = () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(account)], { type: 'application/json' })); a.download = 'lastwar-pve.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 $('wipe').onclick = async () => { if (state.running || !confirm(t('sure'))) return; await store('readwrite', (s) => s.clear()); account = null; state.results = {}; state.curves.clear(); say(''); render(); };
