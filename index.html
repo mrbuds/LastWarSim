@@ -765,7 +765,7 @@ async function launch(full, known) {
     wanted.forEach((r, i) => { const [d] = details[i]; rows.push(measured(goal, { ...r, damage: d.damage, falls: d.falls, troops: d.troops }, drawn ? drawn[i] : [d.result])); });
     state.top = rows.sort(byRank(goal.kind)); state.results[at] = { at: account.newest, resistance: goal.resistance || 0, cards: goal.cards || {}, top: state.top, ...(known ? { reused: known.from } : {}) }; $('progress').value = 1;
     say2(perfect ? L('Une de vos équipes gagne déjà sans perte : rien à chercher.') + (need(goal.kind, goal.level) ? ' ' + L('Si votre résistance est plus basse, indiquez-la.') : '') : halted || !drawn ? L('Recherche arrêtée avant la fin : le résultat peut encore changer.') : finished ? L('Terminé.') : L('Temps écoulé : le résultat peut encore changer.'));
-    if (known && drawn) tellReused(); tick(); store('readwrite', (s) => s.put({ uid: 'results:' + account.uid, results: state.results })).catch(() => {});
+    if (known && drawn) tellReused(); tick(); store('readwrite', (s) => s.put({ uid: 'results:' + account.uid, model: state.model, results: state.results })).catch(() => {});
   } catch (error) { if (error !== STOP) { console.error(error); shrink(0); } say2(t('simBad')); }
   finally { if (crew) await crew.close(); state.crew = null; state.running = false; drawPage(); drawTeams(); }
 }
@@ -838,7 +838,11 @@ function plotCurve(points, curves) {
 let resized; addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(() => { if (account && !state.running && !$('curveBox').hidden) drawCurve(); }, 150); });
 async function accountChanged(reload) {
   if (!account) return;
-  if (reload) { state.results = ((await store('readonly', (s) => s.get('results:' + account.uid)).catch(() => null)) || {}).results || {}; state.curves.clear(); }
+  if (reload) {
+    state.model = await fetch('engine.json', { cache: 'no-cache' }).then((r) => r.json()).then((r) => r.version).catch(() => null);
+    const kept = (await store('readonly', (s) => s.get('results:' + account.uid)).catch(() => null)) || {};
+    state.results = state.model && kept.model !== state.model ? {} : kept.results || {}; state.curves.clear();
+  }
   if (!state.running) { restore(); drawTeams(); } drawPage();
 }
 
