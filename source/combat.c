@@ -489,6 +489,14 @@ static void shocked(Fight *f, Skill *s, int target, double now) {
 
 /* ---- cibles ------------------------------------------------------------------------------------------------------------------------------------------ */
 typedef struct { int n, at[MAXTARGETS]; } Group;
+static int strongest(Fight *f, int caster, int side) {      /* héros debout à la plus haute Attaque du camp `side` */
+    int up[8], n = 0, best[8], c = 0; double top = 0; Camp *camp = &f->camp[side];
+    for (int k = 0; k < 5; k++) { int i = camp->slots[k]; if (f->here[i] && !f->dead[i]) { up[n++] = i; if (n == 1 || f->base_attack[i] > top) top = f->base_attack[i]; } }
+    if (!n) return caster;
+    int turn = f->turn_strong[caster]++;
+    for (int k = 0; k < n; k++) if (f->base_attack[up[k]] == top) best[c++] = up[k];
+    return one_of(f, best, c, turn);
+}
 static int volleys(Fight *f, Skill *s, const int *foes, int n, int extra, int only, Group *out) {
     int near = nearest(f, s->caster, foes, n), fr[8], nf = 0, re[8], nr = 0, count = only ? only : (s->cast > 1 ? s->cast : 1) + extra, tmp[MAXTARGETS];
     if (count > MAXVOLLEYS || s->wide > MAXTARGETS) { f->bad = 6; return 0; }
@@ -502,7 +510,8 @@ static int volleys(Fight *f, Skill *s, const int *foes, int n, int extra, int on
             for (int k = 0; k < h; k++) { part[k] = round6(f->hp[heroes[k]] / most(f->top[heroes[k]], 1.0)); if (!k || part[k] < best) best = part[k]; }
             for (int k = 0; k < h; k++) if (part[k] == best) low[c++] = heroes[k];
             mixed(f, low, c, s->caster, turn, tmp); g->at[g->n++] = tmp[0];
-        } else if (s->place == 0) { memcpy(g->at, foes, n * sizeof(int)); g->n = n; }
+        } else if (s->other == 6) { int best = strongest(f, s->caster, !mine(s->caster)); g->at[g->n++] = in(foes, n, best) ? best : near; }
+        else if (s->place == 0) { memcpy(g->at, foes, n * sizeof(int)); g->n = n; }
         else if (s->place == 5 || s->place == 6) {
             int first = s->place == 5 ? nf > 0 : nr == 0;
             memcpy(g->at, first ? fr : re, (first ? nf : nr) * sizeof(int)); g->n = first ? nf : nr;
@@ -527,19 +536,11 @@ static double travel(Fight *f, Skill *s, Group *g, const int *foes, int n) {
     for (int k = 0; whole && k < n; k++) whole = in(g->at, g->n, foes[k]);
     return arrival(f, s->speed, s->delay, s->caster, g->at, whole ? g->n : 1);
 }
-static int strongest(Fight *f, int caster) {
-    int up[8], n = 0, best[8], c = 0; double top = 0; Camp *camp = &f->camp[mine(caster)];
-    for (int k = 0; k < 5; k++) { int i = camp->slots[k]; if (f->here[i] && !f->dead[i]) { up[n++] = i; if (n == 1 || f->base_attack[i] > top) top = f->base_attack[i]; } }
-    if (!n) return caster;
-    int turn = f->turn_strong[caster]++;
-    for (int k = 0; k < n; k++) if (f->base_attack[up[k]] == top) best[c++] = up[k];
-    return one_of(f, best, c, turn);
-}
 
 /* ---- effets à date fixe (_scheduled) -------------------------------------------------------------------------------------------------------------------- */
 static void pose(Fight *f, Made *m, int at) {
     int list[1], *to = m->target, n = m->ntargets;
-    if (m->strongest) { list[0] = strongest(f, m->who); to = list; n = 1; }
+    if (m->strongest) { list[0] = strongest(f, m->who, mine(m->who)); to = list; n = 1; }
     for (int t = 0; t < n; t++) {
         int unit = to[t];
         if (cancels(f, unit, m->debuff, f->clock)) continue;
@@ -635,7 +636,7 @@ static void scheduled(Fight *f) {
         for (; z->next <= clock; z->next += z->period) {
             int leader = z->leader; Camp *c = &f->camp[mine(leader)];
             if (f->dead[leader] || stunned(f, leader, clock)) continue;
-            int best = strongest(f, leader);
+            int best = strongest(f, leader, mine(leader));
             c->leader = best != leader ? leader : 0; c->follower = best; c->follow_from = z->next; c->follow_until = z->next + f->assault_lasts;
             if (++z->count % f->arm_every == 0 && z->arm) {
                 for (int k = 0; k < 2; k++) put(f, best, key(f->arm[k].id, leader, -1), 1, f->arm[k].stat, f->arm[k].value, 1.0, z->next + f->arm_buff_lasts[k], f->arm[k].dies);

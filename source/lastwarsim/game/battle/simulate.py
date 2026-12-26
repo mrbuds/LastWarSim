@@ -428,7 +428,7 @@ def ours_slot(i):
     return i <= 5 or i == 13
 
 def drone_volleys(data, monster_id=None):
-    seen, out = ({}, [])
+    seen, aimed, out = ({}, {}, [])
     if data.get('drone'):
         count, values = drone_shot(data['drone'], build(data, monster_id)[0])
         if data.get('foe_drone'):
@@ -447,7 +447,10 @@ def drone_volleys(data, monster_id=None):
         return out
     for action in [r for r in data['replay'] if 'units' in r][0]['actions']:
         if int(action['casterIndex']) in ((12,) if data.get('drone') else (11, 12)) and str(action['skillId']).startswith('7001'):
-            volley = seen.setdefault((int(action['casterIndex']), str(action['skillId'])), {}).setdefault(action['time'], {})
+            shooter = (int(action['casterIndex']), str(action['skillId']))
+            if action.get('phase') == 1:
+                aimed[shooter] = max(aimed.get(shooter, 0), len(ct.targets_of(action)))
+            volley = seen.setdefault(shooter, {}).setdefault(action['time'], {})
             volley.update({t['index']: t['damage'] for t in ct.targets_of(action) if t.get('damage') and (not t.get('crit'))})
     for (owner, skill_id), volleys in seen.items():
         values = {}
@@ -458,6 +461,7 @@ def drone_volleys(data, monster_id=None):
         for spot in ([*range(6, 11)] if owner == 11 else [*range(1, 6)]) if known else ():
             values.setdefault(spot, known[len(known) // 2])
         count = max((len(v) for v in volleys.values()), default=0)
+        count = count and max(count, aimed.get((owner, skill_id), 0))
         row = ct.table('lw_buff').get(str(ct.table('lw_hero_skill')[skill_id].get('buff'))) or {}
         if count and row.get('para'):
             stat, base, _ = str(row['para']).split(';')[:3]
@@ -583,7 +587,7 @@ class Combat:
         self.units, self.factor_ours, self.factor_theirs, self.moral = build(data, monster_id)
         units = self.units
         self.both = fm.FORMULA == 'pvp'
-        self.awake = 14 in units and (not self.both)
+        self.awake = not self.both and (14 in units or any((int(s) % 100 >= 40 for i in units if 6 <= i <= 10 for s in units[i].get('skillLevels') or {})))
         kinds = unit_types(units)
         self.camps = {ours: Camp(ours, units, collections.Counter((kinds[i] for i in units if i in (range(1, 6) if ours else range(6, 11)))), ours or self.both or self.awake) for ours in (True, False)}
         self.camp_of = {i: self.camps[self.mine(i)] for i in (*units, 11, 12)}
@@ -648,7 +652,12 @@ class Combat:
                     coefficient = float(last[1]) if len(last) == 2 and last[0] == '1' else ct.skill_coefficient(row, level)
                     if base and coefficient:
                         stat = unit.get('stat') or {}
-                        self.followers[i, int(base)].append((int(skill_id), coefficient, (stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0)))
+                        magic = (stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0)
+                        if str(row.get('pvp_triggerType')) == '6':
+                            self.followers[i, int(base)].append((int(skill_id), coefficient, magic))
+                        elif float(row.get('attack_interval') or 0):
+                            self.shot_info[i, int(skill_id)], self.normal_of[i, int(skill_id)] = (shots(row, self.bullets), False)
+                            heapq.heappush(self.queue, (self._turn(i, skill_id), i, int(skill_id), coefficient, magic, float(row['attack_interval'])))
             for first, period, skill_id, coefficient, magic, normal, shot in schedule(unit, skills, self.bullets):
                 self.shot_info[i, skill_id] = shot
                 self.normal_of[i, skill_id] = normal

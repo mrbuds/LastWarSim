@@ -69,19 +69,21 @@ def _drones(weapons):
     return found if len(found) == 2 and all((sheet.get('50007') for sheet in found.values())) else {}
 
 def _shots(replay, drone, spread=False):
-    seen, volleys, skill = ({}, {}, None)
+    seen, volleys, aimed, skill = ({}, {}, [], None)
     for action in replay['actions']:
         if int(action['casterIndex']) == drone and str(action['skillId']).startswith('7001'):
             skill = action['skillId']
+            if action.get('phase') == 1:
+                aimed.append({t['index'] for t in engine.ct.targets_of(action)})
             for target in engine.ct.targets_of(action):
                 if target.get('damage') and (not target.get('crit')):
                     seen.setdefault(target['index'], target['damage'])
                     volleys.setdefault(action['time'], set()).add(target['index'])
     if not seen:
         return []
-    middle, targets = (statistics.median(seen.values()), max(volleys.values(), key=len))
+    middle, targets = (statistics.median(seen.values()), max([*volleys.values(), *aimed], key=len))
     slots = THEIRS if drone == 11 else OURS
-    first = [{'index': i, 'damage': seen[i]} for i in targets]
+    first = [{'index': i, 'damage': seen.get(i, middle)} for i in targets]
     rest = [{'index': i, 'damage': seen.get(i, middle if spread else 0.0)} for i in slots if i not in targets]
     fire = lambda when, aimed: {'casterIndex': drone, 'skillId': skill, 'time': when, 'order': when, 'targets': {str(n): t for n, t in enumerate(aimed)}}
     return [fire(1, first), *(fire(2 + n, [t]) for n, t in enumerate(rest) if t['damage'])]
