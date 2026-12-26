@@ -124,10 +124,10 @@ def _kind(i):
 
 def _force(i, unit, stats, original, units):
     from .. import formule as fm, pvp
-    key = (i, id(original), pvp.CONTEXT, fm.SOLDIER_SHARE.get(i))
+    key = (i, id(original), pvp.CONTEXT, pvp.LOCAL, fm.SOLDIER_SHARE.get(i))
     if original is not None and fm.FORMULA == 'pvp' and (key in _forces):
         return _forces[key][0]
-    whole = (i, unit.get('heroId'), unit.get('maxHp'), unit.get('hpBeforeStart') or unit.get('initHp'), tuple(stats.items()), fm.FORMULA, pvp.CONTEXT, fm.SOLDIER_SHARE.get(i), fm.VICTIM_TYPES.get(i), fm.RALLY, fm.BOSS_TYPE, tuple(fm.IGNORED), fm.TEAM_SCALE.get(i), _immortal)
+    whole = (i, unit.get('heroId'), unit.get('maxHp'), unit.get('hpBeforeStart') or unit.get('initHp'), tuple(stats.items()), fm.FORMULA, pvp.CONTEXT, pvp.LOCAL, fm.SOLDIER_SHARE.get(i), fm.VICTIM_TYPES.get(i), fm.RALLY, fm.BOSS_TYPE, tuple(fm.IGNORED), fm.TEAM_SCALE.get(i), _immortal)
     if whole not in _sheets_of:
         _sheets_of.keep(whole, _forced(i, unit, stats))
     found = _sheets_of[whole]

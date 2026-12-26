@@ -121,7 +121,7 @@ def build(data, monster_id=None):
     fm.VICTIM_TYPES = {i: {'1': 'tank', '2': 'missile', '3': 'air'}.get(str((ct.table('lw_hero').get(str(u.get('heroId'))) or {}).get('army_type'))) for i, u in units.items() if i not in LORDS}
     if fm.FORMULA == 'pvp':
         content = data.get('content') or {}
-        pvp.set_context(pvp.battle_type(content), pvp.reinforced(content))
+        pvp.set_context(pvp.battle_type(content), pvp.reinforced(content), pvp.local(content))
     if monster_id:
         factor = soldier_factor(row)
     else:

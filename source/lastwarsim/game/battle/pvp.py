@@ -2,16 +2,23 @@ from . import formule as fm
 from .journal import table
 BASE_RATES = ('50', '56')
 REINFORCED = 'renfort'
+GARRISON = '94043'
 BASE, BASE_REINFORCED = ('base', 'base_renfort')
-ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',)), BASE: (('72', '59', '61'), ('73', '52')), BASE_REINFORCED: (('72', '59', '61'), ('73', '58'))}
-CAMP_RATES = {8: ('75350', '75351'), **dict.fromkeys((BASE, BASE_REINFORCED), (None, '94043'))}
+ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',)), 14: (('72',), ('73',)), BASE: (('72', '59', '61'), ('73', '52')), BASE_REINFORCED: (('72', '59', '61'), ('73', '58'))}
+CAMP_RATES = {8: ('75350', '75351'), **dict.fromkeys((BASE, BASE_REINFORCED), (None, GARRISON))}
+TRAIN, TRAIN_RATE = (14, {'751': 1.0, '752': 2.0})
 ZONE_ATTACK = {kind: ('75170', '75976') for kind in (9, REINFORCED, 10, 20)}
-ZONE_ATTACK |= dict.fromkeys((BASE, BASE_REINFORCED), ('75174', '75176'))
+ZONE_ATTACK |= dict.fromkeys((BASE, BASE_REINFORCED), ('75174',))
+HOME_ATTACK, AWAY_ATTACK = ('75175', '75176')
+AWAY = ('ext.attackerAway', 'ext.defenderAway')
+ACTIVE_GARRISON = 'ext.garrison'
+SERVER = '100105'
 WAR_FEVER = '75973'
 RALLY_RATE = '57'
 FIELD_RATES = {'90154': 1.0, '90155': -1.0}
 GARRISON_BONUS = '94044'
 DEFAULT_TYPE = 11
+LOCAL = (False, False, True)
 CONTEXT = DEFAULT_TYPE
 LORDS = (13, 14)
 LORD_ATTACK, LORD_DEFENCE = (('52014', '50068'), ('52024', '50070'))
@@ -27,19 +34,48 @@ def battle_type(content):
     kind = content.get('ext.battleType')
     return BASE if kind is None and content.get('ext.battlePointOwnerUid') else kind
 
-def set_context(battle_type, reinforcement=False):
-    global CONTEXT
+def local(content):
+    return (*(bool(content.get(k)) for k in AWAY), content.get(ACTIVE_GARRISON, True))
+
+def garrison(unit, hero_type):
+    from .compte import max_hp
+    from .journal import effect_of
+    effect = effect_of(unit)
+    without = max_hp(effect, hero_type, False, ('73', '58'))
+    extra = effect.get('50006', 0.0) * (1.0 + effect.get('75060', 0.0)) * effect.get(GARRISON, 0.0)
+    return not extra or abs(unit['maxHp'] - without - extra) < abs(unit['maxHp'] - without)
+
+def place(units, homes):
+    from .journal import effect_of
+    out = {}
+    for name, home, slots in zip(AWAY, homes, (range(1, 6), range(6, 11))):
+        here = next((effect_of(u).get(SERVER) for i, u in units.items() if int(i) in slots), None)
+        out[name] = bool(home and here and (int(here) != int(home)))
+    held = next(((u, _hero_type(u)) for i, u in units.items() if 6 <= int(i) <= 10 and u.get('maxHp') and ('50066' in effect_of(u))), None)
+    return {**out, ACTIVE_GARRISON: garrison(*held) if held else True}
+
+def _hero_type(unit):
+    return {'1': 'tank', '2': 'missile', '3': 'air'}.get(str((table('lw_hero').get(str(unit.get('heroId'))) or {}).get('army_type')))
+
+def set_context(battle_type, reinforcement=False, where=(False, False, True)):
+    global CONTEXT, LOCAL
     battle_type = {9: REINFORCED, BASE: BASE_REINFORCED}.get(battle_type, battle_type) if reinforcement else battle_type
-    CONTEXT = battle_type if battle_type in ROLE_RATES else DEFAULT_TYPE
+    CONTEXT, LOCAL = (battle_type if battle_type in ROLE_RATES else DEFAULT_TYPE, tuple(where))
     return CONTEXT
 
 def _rate(stats, family, spot, hero_type):
-    suffixes = BASE_RATES + TYPE_SUFFIX[hero_type] + ROLE_RATES[CONTEXT][1 if fm.enemy_slot(spot) else 0]
-    if CONTEXT in (BASE, BASE_REINFORCED) and (not fm.enemy_slot(spot)) and stats.get(GARRISON_BONUS):
+    enemy, base = (fm.enemy_slot(spot), CONTEXT in (BASE, BASE_REINFORCED))
+    suffixes = BASE_RATES + TYPE_SUFFIX[hero_type] + ROLE_RATES[CONTEXT][1 if enemy else 0]
+    if base and (not enemy) and stats.get(GARRISON_BONUS):
         suffixes += (RALLY_RATE,)
     zone = ZONE_ATTACK.get(CONTEXT, ()) if family == '751' else ()
-    own = CAMP_RATES[CONTEXT][1 if fm.enemy_slot(spot) else 0] if CONTEXT in CAMP_RATES else None
-    return 1.0 + stats.get(own, 0.0) + sum((stats.get(k, 0.0) for k in (*(family + s for s in suffixes), *zone))) + sum((sign * stats.get(k, 0.0) for k, sign in FIELD_RATES.items()))
+    if base and family == '751':
+        zone += (AWAY_ATTACK if LOCAL[enemy] else HOME_ATTACK,)
+    own = CAMP_RATES[CONTEXT][1 if enemy else 0] if CONTEXT in CAMP_RATES else None
+    camp = 0.0 if own == GARRISON and (not LOCAL[2]) else stats.get(own, 0.0)
+    if CONTEXT == TRAIN and enemy:
+        camp = TRAIN_RATE[family] * stats.get('75352', 0.0)
+    return 1.0 + camp + sum((stats.get(k, 0.0) for k in (*(family + s for s in suffixes), *zone))) + sum((sign * stats.get(k, 0.0) for k, sign in FIELD_RATES.items()))
 
 def _attack_fixed(buffs, attacker, caster, mine, magic):
     from ..boss import damage as cb
