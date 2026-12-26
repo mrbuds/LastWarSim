@@ -774,6 +774,8 @@ function drawDetail(r) {
 }
 
 const wornNow = (h) => { const out = ['', '', '', '']; for (const p of account.heroes[h].gear) out[Math.floor(p.id / 100) % 10 - 1] = `${p.id}/${p.level}/${p.stars}`; return out; };
+const grade = ([, , worn]) => worn.flat().filter(Boolean).reduce((sum, key) => { const [id, level, stars] = key.split('/').map(Number); return sum + ((GEAR[id] || [])[2] || 0) * 1000 + stars * 10 + level; }, 0);
+const tie = (a, b) => grade(b) - grade(a) || (stateKey(a) < stateKey(b) ? -1 : stateKey(a) > stateKey(b) ? 1 : 0);
 async function launch(full, known) {
   if (state.running || !account) return;
   const say2 = (text) => { $('status2').textContent = text; }; if (location.protocol === 'file:') return say2(t('needWeb'));
@@ -783,16 +785,17 @@ async function launch(full, known) {
   const step = (name) => { stage = name; total = ended = 0; say2(L(STAGES[name])); };
   const tick = () => { const [low, high] = SPANS[stage], s = Math.round((performance.now() - start) / 1000); if (total) shown = Math.max(shown, low + (high - low) * ended / total); $('progress').value = shown;
     $('detailLine').textContent = L('{0} combats simulés · {1} calculs en parallèle · {2}', num(crew.done), crew.workers(), Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'));
-    if (stage !== 'spread' && live.size) { state.top = [...live.values()].sort(byRank(goal.kind)).slice(0, TOP); drawTeams(); } };
+    if (stage !== 'spread' && live.size) { state.top = ranked(); drawTeams(); } };
   const ask = async (job, weight, stop) => { total++; const found = await crew.run({ target: goal, fever, ...job }, weight, stop); ended++; return found; };
   const asState = (r) => [r.team, r.drone, r.worn];
-  const evaluate = (states) => Promise.all(states.map(async (x) => { const [f] = await ask({ teams: [x] }, 1, over), key = groupKey(x[0]), before = live.get(key); if (!before || f[0] > before.score) live.set(key, measured(goal, { team: x[0], drone: x[1], worn: x[2], current: 0 }, [f])); return f; }));
+  const ranked = () => [...live.values()].sort((a, b) => byRank(goal.kind)(a, b) || tie(asState(a), asState(b))).slice(0, TOP);
+  const evaluate = (states) => Promise.all(states.map(async (x) => { const [f] = await ask({ teams: [x] }, 1, over), key = groupKey(x[0]), before = live.get(key); if (!before || f[0] > before.score || f[0] === before.score && tie(x, asState(before)) < 0) live.set(key, measured(goal, { team: x[0], drone: x[1], worn: x[2], current: 0 }, [f])); return f; }));
   try {
     crew = state.crew = await hire(prefs.power, tick); await crew.failed; say2(L(known ? 'Équipes déjà trouvées : essai contre ce niveau…' : STAGES.teams));
     const current = mine.map((x, i) => ({ team: x.heroes, drone: x.drone, worn: x.heroes.map(wornNow), current: i + 1 })), base = (await crew.run({ target: goal, fever, teams: current.map(asState) }, current.length));
     const perfect = base.some((f) => flawless(goal, f)); let finished = true, best = [];
-    if (full && !perfect) { finished = (await searchTeams(searchSpace(account, GEAR, typeOf, mine.map((x) => [x.heroes, x.drone]), (h) => (HEROES[h] || [])[2] >= 5), evaluate, step)).finished; best = [...live.values()].sort(byRank(goal.kind)).slice(0, TOP); }
-    if (known) { await evaluate(known.teams.map(asState)); best = [...live.values()].sort(byRank(goal.kind)).slice(0, TOP).map((r) => ({ ...r, current: 0 })); }
+    if (full && !perfect) { finished = (await searchTeams(searchSpace(account, GEAR, typeOf, mine.map((x) => [x.heroes, x.drone]), (h) => (HEROES[h] || [])[2] >= 5), evaluate, step)).finished; best = ranked(); }
+    if (known) { await evaluate(known.teams.map(asState)); best = ranked().map((r) => ({ ...r, current: 0 })); }
     const wanted = best.length ? best : current, halted = state.halted; step('spread'); if (known) say2(L('Équipes déjà trouvées : essai contre ce niveau…')); state.halted = false;
     const details = await Promise.all(wanted.map((r) => ask({ detail: true, teams: [asState(r)] }, 1))), rows = [];
     const drawn = halted ? null : await Promise.all(wanted.map(async (r) => (await Promise.all(Array.from({ length: (known ? AGAIN : DRAWN) / CHUNK }, (_, n) => ask({ teams: [asState(r)], seeds: Array.from({ length: CHUNK }, (_, k) => 100 + n * CHUNK + k) }, CHUNK, () => state.halted)))).flatMap((x) => x[0]))).catch((e) => { if (e !== STOP) throw e; return null; });

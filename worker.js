@@ -1,9 +1,11 @@
 import { loadPyodide } from './pyodide/pyodide.mjs';
+import { attach } from './native.js';
 const ready = (async () => {
   const { version } = await (await fetch('./engine.json', { cache: 'no-cache' })).json();
   const [py, zip] = await Promise.all([loadPyodide({ indexURL: './pyodide/' }), fetch('./engine.zip?v=' + version).then((r) => r.arrayBuffer())]);
   py.unpackArchive(zip, 'zip', { extractDir: '/engine' });
   py.runPython("import sys; sys.path.insert(0, '/engine'); import web");
+  await attach(py);
   return py.globals.get('web');
 })();
 self.onmessage = async ({ data }) => {
