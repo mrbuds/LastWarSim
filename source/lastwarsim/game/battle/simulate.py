@@ -436,8 +436,13 @@ def drone_volleys(data, monster_id=None):
         out.append((11, count, values, drone_mark(drone_skill(data['drone']))))
     if data.get('drones'):
         buffs, out = (ct.table('lw_buff'), [])
+        weapons = ct.header(data)[0].get('ext.weapon') or {}
         for owner, weapon in data['drones'].items():
-            extra = [int(str(buff['para']).split(';')[1]) for buff in (buffs.get(str(chip)) or {} for chip in (data.get('chips_of') or {}).get(owner, {})) if str(buff.get('type')) == '12']
+            chips = (data.get('chips_of') or {}).get(owner)
+            if chips is None:
+                infos = (weapons.get(str(owner)) or {}).get('skillInfos') or {}
+                chips = [i['skillId'] for i in (infos.values() if isinstance(infos, dict) else infos)]
+            extra = [int(str(buff['para']).split(';')[1]) for buff in (buffs.get(str(chip)) or {} for chip in chips) if str(buff.get('type')) == '12']
             out.append((owner, min(2 + max(extra, default=0), 5), ('joueur', weapon), drone_mark(drone_skill(weapon))))
         return out
     for action in [r for r in data['replay'] if 'units' in r][0]['actions']:

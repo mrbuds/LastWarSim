@@ -11,7 +11,7 @@
 #include <string.h>
 #include <stdint.h>
 
-#define FORMAT 3
+#define FORMAT 4
 #define SLOTS 15
 #define STATS 64
 #define MAXBUFF 400
@@ -30,7 +30,7 @@
 
 enum { ATT_UP, ATT_DOWN, DMG, DMG1, DMG2, LESS, LESS1, LESS2, DEF_UP, DEF_DOWN, CUT, CUT1, CUT2, MORE, MORE1, MORE2, RES, RES1, RES2, SH, SH1, SH2, SH3, CRIT, CRITX, CRITRES, CRITXRES,
        NORMALS, COUNTERS, AUTO, FURY, FAST_N, FAST_T, ATT_BASE, CUT3, CUT6 };
-enum { HIT, VALUE, TICK, DEPARTURE, RESET, ECHO };
+enum { HIT, VALUE, TICK, DEPARTURE, RESET, ECHO, GIFT };
 enum { SILENCE, SHIELD, GUARD };
 enum { PVP, SEASON, CODEBOSS };                        /* formule.FORMULA */
 
@@ -39,7 +39,7 @@ typedef struct { Key key; double end; int dies, n, stat[MAXPAIRS]; double value[
 typedef struct { int count, fresh; double from, until, sum[STATS]; Buff *at; } Slot;
 typedef struct { double id, value, lasts; int stat, cap, debuff, dies, stack; } Layer;      /* buff posé couche par couche */
 typedef struct { double id; int dies, n, stat[MAXPAIRS]; double value[MAXPAIRS], cap; int layers; } Mark;
-typedef struct { double id, lasts, part, block; int kind, wide, front, other, ours, cap, turn; } Apply;
+typedef struct { double id, lasts, part, block, speed; int kind, wide, front, other, ours, cap, turn; } Apply;
 typedef struct { int skill, magic, worn; double coef; } Follow;
 typedef struct { int every, apply, counter; } Every;
 typedef struct {
@@ -442,30 +442,44 @@ static void apply(Fight *f, int caster, Apply *a, double now) {
         found[c++] = best;
     } else {
         int turn = f->turns[a->turn]++;
+        if (f->dice && a->kind == GUARD) {                          /* au hasard, première ligne et suzerain d'abord */
+            int mixed[8];
+            if (nf) { sample(f, fr, nf, nf, mixed); memcpy(fr, mixed, nf * sizeof(int)); }
+            if (nr) { sample(f, re, nr, nr, mixed); memcpy(re, mixed, nr * sizeof(int)); }
+            turn = 0;
+        }
         for (int k = 0; k < nf && c < a->wide; k++) found[c++] = fr[(turn + k) % nf];
         for (int k = 0; k < nr && c < a->wide; k++) found[c++] = re[(turn + k) % nr];
     }
+    double away = 0;                                                /* garde et petit bouclier volent vers UN des alliés choisis, au hasard, et arrivent pour tous en même temps */
+    if (a->speed && c) {
+        if (f->dice) away = flight(f, caster, found[below(f, c)], a->speed);
+        else { for (int k = 0; k < c; k++) away += flight(f, caster, found[k], a->speed); away /= c; }
+    }
+    for (int k = 0; k < c; k++) { Event *e = push(f, now + away, caster, found[k], GIFT); e->skill = (int)(a - f->applies); rise(f); }
+}
+static void given(Fight *f, const Event *e) {                      /* garde ou petit bouclier arrivé à son allié */
+    Apply *a = &f->applies[e->skill]; int u = e->target, caster = e->caster;
     if (a->kind == SHIELD) {
-        int u = found[0], k = 0;
+        int k = 0;
         for (int i = 0; i < f->nsoak[u]; i++) if (!(f->soak[u][i].who == caster && f->soak[u][i].id == a->id)) f->soak[u][k++] = f->soak[u][i];
         f->nsoak[u] = k;
         if (k >= f->rsoak[u]) { f->bad = 5; return; }
-        Soak s = {a->part * f->top[caster], now + a->lasts, a->id, caster};
+        Soak s = {a->part * f->top[caster], f->clock + a->lasts, a->id, caster};
         f->soak[u][f->nsoak[u]++] = s;
         return;
     }
-    for (int k = 0; k < c; k++) {
-        double *g = f->guard[found[k]]; int *ng = &f->nguard[found[k]];
-        if (*ng >= a->cap) { memmove(g, g + 1, (*ng - 1) * sizeof(double)); (*ng)--; }
-        g[(*ng)++] = a->block;
-    }
+    double *g = f->guard[u]; int *ng = &f->nguard[u];
+    if (*ng >= a->cap) { memmove(g, g + 1, (*ng - 1) * sizeof(double)); (*ng)--; }
+    g[(*ng)++] = a->block;
 }
 static void on_cast(Fight *f, Skill *s, double now) {
     s->casts++;
     for (int k = 0; k < s->ncast; k++) if (s->casts % s->on_cast[k].every == 0) apply(f, s->caster, &f->applies[s->on_cast[k].apply], now);
 }
-static void normal_landed(Fight *f, Skill *s, double now) {
-    for (int k = 0; k < s->nnormal; k++) { Every *e = &s->on_normal[k]; if (++f->counters[e->counter] % e->every == 0) apply(f, s->caster, &f->applies[e->apply], now); }
+/* effets « toutes les n attaques normales » : la garde part au tir, la Submersion à l'impact */
+static void normal_done(Fight *f, Skill *s, double now, int fired) {
+    for (int k = 0; k < s->nnormal; k++) { Every *e = &s->on_normal[k]; if ((f->applies[e->apply].kind == GUARD) == fired && ++f->counters[e->counter] % e->every == 0) apply(f, s->caster, &f->applies[e->apply], now); }
 }
 static void shocked(Fight *f, Skill *s, int target, double now) {
     if (!s->stun || !s->early || lord(target)) return;
@@ -721,11 +735,11 @@ static double hit(Fight *f, const Event *e) {
         if (!mine(caster) && normal) {
             val *= 1 + a[NORMALS];
             if (n >= 0 && f->nguard[target]) { val *= f->guard[target][0]; memmove(f->guard[target], f->guard[target] + 1, --f->nguard[target] * sizeof(double)); }
-        } else if (normal && n >= 0) { share = 1 + a[NORMALS]; normal_landed(f, s, clock); }
+        } else if (normal && n >= 0) { share = 1 + a[NORMALS]; normal_done(f, s, clock, 0); }
     } else if (normal || n < 0) share = (1 + (n < 0 ? a[COUNTERS] : a[NORMALS])) * (1 - b[AUTO]);
     if (f->both && normal && n >= 0) {
         if (f->nguard[target]) { share *= f->guard[target][0]; memmove(f->guard[target], f->guard[target] + 1, --f->nguard[target] * sizeof(double)); }
-        normal_landed(f, s, clock);
+        normal_done(f, s, clock, 0);
     }
     val *= share; plain *= share;
     if (s->needle && chance(f, s, f->distract)) f->disturbed[target] = clock + f->disturb_hit;
@@ -816,6 +830,7 @@ static void land(Fight *f) {
     if (e.kind == ECHO) { echo(f, &e); return; }
     if (f->dead[target]) return;
     if (e.kind != TICK && f->dead[caster] && f->died[caster] <= clock - 1) return;
+    if (e.kind == GIFT) { given(f, &e); return; }
     if (e.kind == HIT) val = hit(f, &e);
     if (e.kind == TICK) { f->dot_hits[caster]++; f->dot_total[caster] += val; }
     double soaked = val, *row = f->log && val ? line(f) : NULL;
@@ -896,6 +911,7 @@ static int cast(Fight *f, int at) {
     if (!n) return 0;
     if (blocks(f, caster, s->normal, when)) return 1;
     on_cast(f, s, when);
+    if (s->normal) normal_done(f, s, when, 1);
     if (s->taunt) {
         int turned = ++f->taunts_done[caster], first[8], a = 0, others[8], o = 0, struck[16], c = 0;
         for (int k = 0; k < n; k++) if (front(foes[k]) == s->taunt_front) first[a++] = foes[k]; else others[o++] = foes[k];
@@ -1012,7 +1028,7 @@ static void load(Fight *f) {
     f->napply = taille(f, 500); f->applies = grab(f, f->napply, sizeof(Apply));
     for (int k = 0; k < f->napply; k++) {
         Apply *a = &f->applies[k]; a->id = lire(f); a->kind = entier(f); a->wide = entier(f); a->front = entier(f); a->other = entier(f); a->ours = entier(f); a->lasts = lire(f); a->part = lire(f);
-        a->cap = entier(f); a->block = lire(f); a->turn = entier(f); if (a->cap < 1 || a->cap > 8) f->bad = 10;
+        a->cap = entier(f); a->block = lire(f); a->speed = lire(f); a->turn = entier(f); if (a->cap < 1 || a->cap > 8) f->bad = 10;
     }
     for (int n = taille(f, 12); n > 0; n--) { int i = entier(f); if (i < 1 || i >= SLOTS) { f->bad = 9; return; } f->ntaunt[i] = taille(f, 32); f->taunt_marks[i] = grab(f, f->ntaunt[i], sizeof(Mark)); for (int k = 0; k < f->ntaunt[i]; k++) f->taunt_marks[i][k] = marker(f); }
     f->nskill = taille(f, 1000); f->skill = grab(f, f->nskill, sizeof(Skill));

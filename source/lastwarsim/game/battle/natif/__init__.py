@@ -6,7 +6,7 @@ import marshal
 from pathlib import Path
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
-FORMAT = 3
+FORMAT = 4
 RULE = {'pvp': 0, 'saison': 1, 'codeboss': 2}
 STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056')
 SOLDIERS = ('50066', '50068', '50070')
@@ -258,7 +258,7 @@ def pack(c):
     def applied(caster, effect):
         buff_id, kind = (str(effect['pvp_buff_ID']), k._kind(effect))
         row = buff_rows[buff_id]
-        return applies[int(buff_id), {controles.SILENCE: 0, controles.SHIELD: 1, controles.GUARD: 2}[kind], int(effect.get('pvp_pos_num') or 1), int(str(effect.get('pvp_pos_condition') or '0') == '5'), {'8': 8, '2': 2}.get(str(effect.get('pvp_other_condition') or '0'), 0), int(str((effect.get('target_type') or [4])[0]) != '0'), k._lasts(buff_id), float(str(row['para']).split(';')[0]) if kind == controles.SHIELD else 0.0, int(row.get('max_level') or 1), pvp.block_factor([buff_id]), turns['égalité' if kind == controles.SILENCE else 'tour', caster, buff_id]]
+        return applies[int(buff_id), {controles.SILENCE: 0, controles.SHIELD: 1, controles.GUARD: 2}[kind], int(effect.get('pvp_pos_num') or 1), int(str(effect.get('pvp_pos_condition') or '0') == '5'), {'8': 8, '2': 2}.get(str(effect.get('pvp_other_condition') or '0'), 0), int(str((effect.get('target_type') or [4])[0]) != '0'), k._lasts(buff_id), float(str(row['para']).split(';')[0]) if kind == controles.SHIELD else 0.0, int(row.get('max_level') or 1), pvp.block_factor([buff_id]), float(effect.get('horizontal_speed') or 0), turns['égalité' if kind == controles.SILENCE else 'tour', caster, buff_id]]
     for i, unit in units.items():
         for skill_id in unit.get('skillLevels') or {}:
             number[i, int(skill_id)]
