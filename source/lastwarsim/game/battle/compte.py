@@ -167,6 +167,9 @@ def soldiers(effect, protectors=False):
     for out, research, base in PROTECTOR if protectors else SOLDIER:
         effect[out] = effect.get('50079', 0.0) * (base + effect.get(research, 0.0)) * (PROTECTOR_WEIGHT if protectors else 1)
 
+def has_lord(account):
+    return bool((account.get('lord') or {}).get('stats', {}).get('50079'))
+
 def team_units(account, team, number, rally=True, lord=True, gear=None, role=None, cards=None, protectors=None):
     player, squad = (account['player'], account['squads'].get(str(number), {}).get('stats', {}))
     units = {}
@@ -175,8 +178,8 @@ def team_units(account, team, number, rally=True, lord=True, gear=None, role=Non
             mine = account['heroes'][str(hero)]
             units[slot] = {'heroId': int(hero), 'heroLevel': mine['level'], 'skillLevels': dict(mine['skills']), 'effect': dressed(account, hero, (gear or {}).get(int(hero)))}
     types = {i: hero_type(u['heroId']) for i, u in units.items()}
-    lord = account.get('lord') if lord else None
-    if lord and lord['stats'].get('50079'):
+    if lord and has_lord(account):
+        lord = account['lord']
         units[LORD] = {'heroId': LORD_ID, 'skillLevels': dict(lord['skills']), 'effect': lord['stats']}
     common = shared(squad, player, types.values(), cards)
     for slot, unit in units.items():

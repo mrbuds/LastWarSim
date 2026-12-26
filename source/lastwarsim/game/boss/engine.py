@@ -70,6 +70,8 @@ class World:
         self.drone_hit, self.volleys = (hit, environment().get('drone_volleys', []))
         env = environment().get('overlord')
         seen = snapshot.get('overlord') or {}
+        if '50079' in seen.get('stats', {}) and (not seen['stats']['50079']):
+            env = None
         live = {'levels': seen['levels'], 'stats': seen['stats']} if seen.get('levels') and seen.get('stats') else env['default']
         self.overlord = overlord_spec(env, live, snapshot.get('effects', {})) if env else None
         self._use_chips(snapshot)
