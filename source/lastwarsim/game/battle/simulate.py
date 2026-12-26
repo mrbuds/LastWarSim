@@ -155,12 +155,17 @@ def embedded_damage(row, level):
     if str(row.get('id')) in rules.SERVER_RATE:
         base, gain = (value * float(row['damage_ratio']) for value in rules.SERVER_RATE[str(row['id'])])
     return ({**row, 'bullet': str(attack['pvp_bullet'])}, base + gain * level)
+_schedules, _supports = (ct.Kept(), ct.Kept())
 
 def schedule(unit, skills, bullets):
+    stat = unit.get('stat') or {}
+    magic, levels = ((stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0), tuple((unit.get('skillLevels') or {}).items()))
+    key = (levels, magic, ct.stat_of(unit, '75750'), ct.stat_of(unit, '75650'), fm.FORMULA, fm.MONSTER, _loaded, id(skills), id(bullets))
+    return _schedules[key] if key in _schedules else _schedules.keep(key, _schedule(unit, magic, skills, bullets))
+
+def _schedule(unit, magic, skills, bullets):
     out = []
     cd = ct.stat_of(unit, '75750')
-    stat = unit.get('stat') or {}
-    magic = (stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0)
     for skill_id, level in (unit.get('skillLevels') or {}).items():
         row = skills.get(str(skill_id))
         if not row or (fm.FORMULA == 'pvp' and str(row.get('pvp_triggerType') or '0') not in ('0', 'None')):
@@ -216,13 +221,17 @@ def alias_by_group(measured):
 HITS = alias_by_group(HITS)
 HITS_CB = {}
 _LOADED = {}
+_loaded = None
 
 def load_hits(mode_name):
+    global _loaded
     if mode_name not in _LOADED:
         _read_hits(mode_name)
         _LOADED[mode_name] = dict(HITS_CB)
-    HITS_CB.clear()
-    HITS_CB.update(_LOADED[mode_name])
+    if _loaded != mode_name:
+        HITS_CB.clear()
+        HITS_CB.update(_LOADED[mode_name])
+        _loaded = mode_name
 
 def _read_hits(mode_name):
     measured = ct.packed('hits')
@@ -291,10 +300,42 @@ class Landing(float):
         made.sent, made.flies = (float(when), flies)
         return made
 
+class Watched(dict):
+    touched = False
+
+    def get(self, key, default=None):
+        self.touched = True
+        return dict.get(self, key, default)
+
 def hero_buffs(units, skills, end):
-    buff_table, out = (ct.table('lw_buff'), [])
-    players, types, attacks = (fm.FORMULA == 'pvp', unit_types(units), {i: ct.stat_of(u, '50015') for i, u in units.items()})
+    types, attacks, out = (Watched(unit_types(units)), Watched({i: ct.stat_of(u, '50015') for i, u in units.items()}), [])
+    here, kinds, order = (tuple(units), tuple(types.items()), None)
     for caster, unit in units.items():
+        key = (caster, tuple((unit.get('skillLevels') or {}).items()), ct.stat_of(unit, '75750'), fm.FORMULA, here, end, id(skills))
+        found = _supports.get(key)
+        if found is None or isinstance(found, frozenset):
+            if found and 'attacks' in found and (order is None):
+                order = tuple(sorted(units, key=lambda i: (-attacks[i], i)))
+            more = found and (key, kinds if 'types' in found else None, order if 'attacks' in found else None)
+            made = _supports.get(more) if more else None
+            if made is None:
+                types.touched = attacks.touched = False
+                made = _hero_buffs({caster: unit}, units, types, attacks, skills, end)
+                needs = frozenset((name for name, table in (('types', types), ('attacks', attacks)) if table.touched)) | (found or frozenset())
+                if not needs:
+                    _supports.keep(key, made)
+                elif needs == found:
+                    _supports.keep(more, made)
+                else:
+                    _supports.keep(key, needs)
+            found = made
+        out += found
+    return sorted(out)
+
+def _hero_buffs(casters, units, types, attacks, skills, end):
+    buff_table, out = (ct.table('lw_buff'), [])
+    players = fm.FORMULA == 'pvp'
+    for caster, unit in casters.items():
         cd = ct.stat_of(unit, '75750')
         for skill_id, level in (unit.get('skillLevels') or {}).items():
             row = skills.get(str(skill_id))
@@ -352,7 +393,7 @@ def hero_buffs(units, skills, end):
                 if caster == 13 and fm.FORMULA == 'codeboss':
                     targets = {'0': {80002: (8, 9, 10), 80003: (6, 7)}.get(int(buff_id) // 10, (6, 7, 8, 9, 10)), '4': (13,)}.get(kind, targets)
                 if troop and kind == '4':
-                    targets = tuple((t for t in targets if (t <= 5 or (fm.FORMULA == 'pvp' and t not in LORDS)) and str((ct.table('lw_hero').get(str((units.get(t) or {}).get('heroId'))) or {}).get('army_type')) == troop))
+                    targets = tuple((t for t in targets if (t <= 5 or (fm.FORMULA == 'pvp' and t not in LORDS)) and types.get(t) == troop))
                 if (players or fm.FORMULA == 'saison' or caster <= 5) and targets != ('taunt',):
                     place = effect if from_table else ct.table('lw_hero_skill_effect_pvp').get((effect_ids(skill_id, row) or [''])[0]) or {}
                     aim = lambda turn: buff_slots(place, number, caster, units, types, attacks, turn)
@@ -376,7 +417,7 @@ def hero_buffs(units, skills, end):
                     if lasts < 0 and int(buff.get('max_level') or 1) <= 1 and (struck is not STRONGEST) or period <= 0 or when + period > end:
                         break
                     when += period
-    return sorted(out)
+    return out
 
 def unit_types(units):
     heroes = ct.table('lw_hero')
@@ -414,25 +455,24 @@ def drone_attack(sheet):
 def drone_shot(drone, units):
     buffs, stats = (ct.table('lw_buff'), drone.get('stats') or {})
     extra = [int(str(buff['para']).split(';')[1]) for buff in (buffs.get(str(chip)) or {} for chip in drone['chips']) if str(buff.get('type')) == '12']
-    effects = {int(i): ct.effect_of(u) for i, u in units.items()}
     attack = drone_attack(stats) if stats.get('50007') else drone['attack'] * rules.DRONE_ATTACK
-    bonus = stats.get('75948') or max((e.get('75948', 0.0) for i, e in effects.items() if i <= 5), default=0.0)
+    bonus = stats.get('75948') or max((ct.stat_of(u, '75948') for i, u in units.items() if int(i) <= 5), default=0.0)
     return (min(2 + max(extra, default=0), 5), ('nôtre', attack, bonus, drone_skill(drone)))
 
 def foe_drone(attack, units, chips):
-    buffs, effects = (ct.table('lw_buff'), {int(i): ct.effect_of(u) for i, u in units.items() if ours_slot(int(i))})
+    buffs = ct.table('lw_buff')
     extra = [int(str(buff['para']).split(';')[1]) for buff in (buffs.get(str(chip)) or {} for chip in chips) if str(buff.get('type')) == '12']
     return (12, min(2 + max(extra, default=0), 5), ('monstre', attack), drone_mark(rules.DRONE_SHOT))
 
 def ours_slot(i):
     return i <= 5 or i == 13
 
-def drone_volleys(data, monster_id=None):
+def drone_volleys(data, monster_id=None, units=None):
     seen, aimed, out = ({}, {}, [])
     if data.get('drone'):
-        count, values = drone_shot(data['drone'], build(data, monster_id)[0])
+        count, values = drone_shot(data['drone'], units or build(data, monster_id)[0])
         if data.get('foe_drone'):
-            out.append(foe_drone(data['foe_drone'], build(data, monster_id)[0], (data.get('chips_of') or {}).get(12) or ct.header(data)[2].get('uav_skill') or {}))
+            out.append(foe_drone(data['foe_drone'], units or build(data, monster_id)[0], (data.get('chips_of') or {}).get(12) or ct.header(data)[2].get('uav_skill') or {}))
         out.append((11, count, values, drone_mark(drone_skill(data['drone']))))
     if data.get('drones'):
         buffs, out = (ct.table('lw_buff'), [])
@@ -497,26 +537,32 @@ def drone_buffs(data, skills, end, monster_id=None):
     mine = (data.get('drone') or {}).get('chips') or {int(i['skillId']): int(i['skillLv']) for i in ((content.get('ext.weapon') or {}).get('11', {}).get('skillInfos') or {}).values()}
     mine = (data.get('chips_of') or {}).get(11, mine)
     theirs = foe_chips(data, skills, monster_id)
-    buff_table, out = (ct.table('lw_buff'), [])
+    out = []
     types = unit_types({**[r for r in data['replay'] if 'units' in r][0]['units'], **(monster_units(monster_id)[0] if monster_id else {})})
     for owner, levels in ((11, mine), (12, theirs)):
-        for skill_id, level in levels.items():
-            row = skills.get(str(skill_id))
-            if not row or str(row.get('actionType')) != '2' or (not row.get('buff')):
-                continue
-            pre, interval = (float(row.get('pre_cd') or 0), float(row.get('attack_interval') or 0))
-            dates = [pre] if pre > 0 else [1.0] if interval >= 90000 else list(range(rules.DRONE_PERIOD_MS, int(end) + 1, rules.DRONE_PERIOD_MS))
-            if pre > 0 and float((ct.table('lw_hero_skill_effect_pvp').get((effect_ids(skill_id, row) or [''])[0]) or {}).get('horizontal_speed') or 0):
-                dates = [Landing.chip(pre, 2)]
-            for rank, buff_id in enumerate(str(row['buff']).split('|')):
-                buff = buff_table.get(buff_id)
-                if not buff or str(buff.get('type')) != '1':
-                    continue
-                stat, base, gain = str(buff['para']).split(';')[:3]
-                value, lasts = (float(base) + float(gain) * level, float((buff.get('buff_time') or [0])[0]))
-                for when in dates:
-                    out.append((when, owner, int(buff_id), [(stat, value)], 10 ** 9 if lasts < 0 else when + lasts, chip_targets(row, rank, owner, types)))
+        key = (owner, tuple(levels.items()), tuple(types.items()), end, id(skills), fm.FORMULA)
+        out += _supports[key] if key in _supports else _supports.keep(key, _drone_buffs(owner, levels, types, skills, end))
     return sorted(out)
+
+def _drone_buffs(owner, levels, types, skills, end):
+    buff_table, out = (ct.table('lw_buff'), [])
+    for skill_id, level in levels.items():
+        row = skills.get(str(skill_id))
+        if not row or str(row.get('actionType')) != '2' or (not row.get('buff')):
+            continue
+        pre, interval = (float(row.get('pre_cd') or 0), float(row.get('attack_interval') or 0))
+        dates = [pre] if pre > 0 else [1.0] if interval >= 90000 else list(range(rules.DRONE_PERIOD_MS, int(end) + 1, rules.DRONE_PERIOD_MS))
+        if pre > 0 and float((ct.table('lw_hero_skill_effect_pvp').get((effect_ids(skill_id, row) or [''])[0]) or {}).get('horizontal_speed') or 0):
+            dates = [Landing.chip(pre, 2)]
+        for rank, buff_id in enumerate(str(row['buff']).split('|')):
+            buff = buff_table.get(buff_id)
+            if not buff or str(buff.get('type')) != '1':
+                continue
+            stat, base, gain = str(buff['para']).split(';')[:3]
+            value, lasts = (float(base) + float(gain) * level, float((buff.get('buff_time') or [0])[0]))
+            for when in dates:
+                out.append((when, owner, int(buff_id), [(stat, value)], 10 ** 9 if lasts < 0 else when + lasts, chip_targets(row, rank, owner, types)))
+    return out
 
 def logged_chip_buffs(data, end):
     out = {}
@@ -613,7 +659,7 @@ class Combat:
             chip = list(data['chip_buffs'])
         elif 11 not in (data.get('chips_of') or {}) and (not any((m[1] == 11 for m in chip))):
             chip += logged_chip_buffs(data, self.horizon)
-        self.volleys = drone_volleys(data, monster_id) if data.get('chip_buffs') is None else []
+        self.volleys = drone_volleys(data, monster_id, units) if data.get('chip_buffs') is None else []
         if self.volleys:
             chip = [m for m in chip if not str(m[2]).startswith('7001')]
         self.next_volley = rules.DRONE_PERIOD_MS

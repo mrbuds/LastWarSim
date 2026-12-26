@@ -133,10 +133,18 @@ def destroyed(combat):
     slots = [i for i in THEIRS if i in combat.units]
     return 1.0 - sum((max(combat.hp[i], 0.0) for i in slots)) / (sum((float(combat.units[i].get('maxHp') or 0) for i in slots)) or 1.0)
 
-def raid(duel, units, chips, seed=None):
+def _first(start, name, duel, units, chips, seed):
+    if start is None or seed is None:
+        return play(duel, units, chips, seed)
+    if name in start:
+        return start[name].again(seed)
+    start[name] = play(duel, units, chips, seed)
+    return start[name]
+
+def raid(duel, units, chips, seed=None, start=None):
     fights = []
     while len(fights) < duel['armies']:
-        combat = play(duel, units, chips, None if seed is None else seed + 1009 * len(fights))
+        combat = _first(start, 'raid', duel, units, chips, seed) if not fights else play(duel, units, chips, None if seed is None else seed + 1009 * len(fights))
         fights.append(combat)
         if destroyed(combat) < 1.0:
             break
@@ -170,7 +178,9 @@ def one(account, team, number, chips, lord, duel, seed=None, gear=None):
     units, levels = lineup(account, duel, team, number, chips, lord, gear)
     if duel.get('armies'):
         return raid_result(raid(duel, units, levels, seed))
-    combat = play(duel, units, levels, seed)
+    return told(play(duel, units, levels, seed), duel)
+
+def told(combat, duel):
     side = OURS if duel['attacking'] else THEIRS
     name = lambda i: 13 if i in (13, 14) else int(combat.units[i]['heroId'])
     present = [i for i in side if i in combat.units]

@@ -17,6 +17,18 @@ def table(name):
     return _tables[name]
 BURN, BURN_BEFORE, BURN_CHANGED = ('501520', 0.08, 1450417120000000000)
 
+class Kept(dict):
+
+    def __init__(self, most=20000):
+        super().__init__()
+        self.most = most
+
+    def keep(self, key, value):
+        if len(self) >= self.most:
+            self.clear()
+        self[key] = value
+        return value
+
 def load(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 

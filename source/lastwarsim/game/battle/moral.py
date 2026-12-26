@@ -1,4 +1,5 @@
-from .journal import effect_of, enemy_slot, stat_of
+import functools
+from .journal import enemy_slot, stat_of
 LF_OURS = 600.0
 MORALE_CAP = 2.0
 _TIERS = {}
@@ -9,6 +10,10 @@ def soldier_factor(unit, default=LF_OURS, team=()):
     attack, capacity = (stat_of(unit, '50068'), stat_of(unit, '50079'))
     if not attack or not capacity:
         return default
+    return _tier(attack, capacity, stat_of(unit, '50067'), float(unit.get('black') or capacity), float(unit.get('maxSoldierCount') or 0), default, frozenset(team))
+
+@functools.lru_cache(maxsize=4096)
+def _tier(attack, capacity, bonus, origin, now, default, team):
     if not _TIERS:
         from .journal import table
         for row in table('lw_soldier').values():
@@ -18,9 +23,8 @@ def soldier_factor(unit, default=LF_OURS, team=()):
                     (_TIERS if str(row['type']) == '1' else _PROTECTORS)[float(values['50067'])] = float(row['level_factor'])
     protectors = capacity < PROTECTOR_LIMIT
     known_tiers = _PROTECTORS if protectors else _TIERS
-    origin, now = (float(unit.get('black') or capacity), float(unit.get('maxSoldierCount') or 0))
     left = now / origin if 0 < now < origin else 1.0
-    base = attack / capacity / left / (PROTECTOR_MULTIPLIER if protectors else 1.0) - stat_of(unit, '50067')
+    base = attack / capacity / left / (PROTECTOR_MULTIPLIER if protectors else 1.0) - bonus
     if not min(known_tiers) - 0.3 < base < max(known_tiers) + 0.3:
         return default
     below, above = (max((t for t in known_tiers if t <= base), default=min(known_tiers)), min((t for t in known_tiers if t >= base), default=max(known_tiers)))
@@ -66,9 +70,8 @@ def sides(units, lf_ours, lf_enemy, cards=True):
     return out
 
 def card_share(unit):
-    effect = effect_of(unit)
-    bonus = 1.0 + effect.get('50080', 0.0)
-    return (bonus + effect.get('76400', 0.0)) / bonus
+    bonus = 1.0 + stat_of(unit, '50080')
+    return (bonus + stat_of(unit, '76400')) / bonus
 
 def boss_morale(units, enemy_level):
     units = {i: u for i, u in units.items() if int(i) != 13}

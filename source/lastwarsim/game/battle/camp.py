@@ -1,3 +1,4 @@
+from .journal import Kept
 from .regles import LAYER_MAX
 LORDS = (13, 14)
 
@@ -30,14 +31,23 @@ def in_front(slot):
 def turns(effect):
     place = effect.get('pvp_pos_condition')
     return any((str(p) in ('7', '8', '9', '10') for p in (place if isinstance(place, list) else str(place).split('|'))))
+_PLACES = Kept()
 
-def buff_slots(effect, rank, caster, units, types, attacks, turn=0):
+def _place(effect, rank):
+    known = _PLACES.get((id(effect), rank))
+    if known and known[0] is effect:
+        return known[1]
 
     def part(key, default):
         value = effect.get(key)
         value = value if isinstance(value, list) else str(default if value in (None, '') else value).split('|')
         return str(value[min(rank, len(value) - 1)]) if value else default
-    side, place, other, troop, wide = (part('target_type', '4'), part('pvp_pos_condition', '0'), part('pvp_other_condition', '0'), part('pvp_troop_condition', '0'), int(part('pvp_pos_num', '1')))
+    found = (part('target_type', '4'), part('pvp_pos_condition', '0'), part('pvp_other_condition', '0'), part('pvp_troop_condition', '0'), int(part('pvp_pos_num', '1')))
+    _PLACES.keep((id(effect), rank), (effect, found))
+    return found
+
+def buff_slots(effect, rank, caster, units, types, attacks, turn=0):
+    side, place, other, troop, wide = _place(effect, rank)
     if side == '3' or place == '1':
         return (caster,)
     slots = [i for i in (foe_slots(caster) if side == '0' else camp_slots(caster)) if i in units]

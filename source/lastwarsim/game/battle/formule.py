@@ -30,6 +30,16 @@ def shared(row):
     effects = table('lw_hero_skill_effect_pvp')
     return max((int((effects.get(str(number)) or {}).get('pvp_pos_num') or 1) for number in row['effect_pvp']), default=1)
 MONSTER = True
+_LAYERS = {}
+
+def _max_layers(buff_id):
+    if buff_id not in _LAYERS:
+        from .journal import table
+        try:
+            _LAYERS[buff_id] = int((table('lw_buff').get(str(buff_id)) or {}).get('max_level') or 1)
+        except (TypeError, ValueError):
+            _LAYERS[buff_id] = 1
+    return _LAYERS[buff_id]
 
 def _dies_with_caster(buff_id):
     from .journal import table
@@ -72,6 +82,28 @@ class Buffs:
     def __init__(self):
         self.active = collections.defaultdict(_Slot)
         self.fixed = {}
+
+    def apply(self, action):
+        for target in targets_of(action):
+            changes = target.get('buffChanges') or {}
+            for key, buff in changes.items() if isinstance(changes, dict) else enumerate(changes):
+                slot = self.active[int(target['index'])]
+                name = (buff['buffId'], action['casterIndex'])
+                if buff.get('remove'):
+                    held = [k for k in slot if k[:2] == name]
+                    for key in held[-1:] if _max_layers(buff['buffId']) > 1 else held:
+                        slot.pop(key)
+                    continue
+                effects = buff.get('effectChanges') or {}
+                effects = effects.values() if isinstance(effects, dict) else effects
+                end = buff.get('buffDuration') or 10 ** 9
+                layers = _max_layers(buff['buffId'])
+                if layers > 1:
+                    now = action.get('time', 0)
+                    taken = {k[2] for k, v in slot.items() if len(k) == 3 and k[:2] == name and (v[1] > now)}
+                    index = next((i for i in range(layers) if i not in taken), 0)
+                    name = name + (index,)
+                slot[name] = ([(str(e['effectId']), float(e['value'])) for e in effects], end)
 
     def total(self, unit, stat, now):
         slot = self.active[unit]

@@ -156,14 +156,25 @@ def fight(team, drone=None, fever=False, rally=True, worn=None, cards=None, prot
 def name_of(i, units):
     return i if i == LORD else int(units[i]['heroId'])
 
-def combat_of(target, team, drone=None, fever=False, worn=None, seed=None):
-    kind, level = (target['kind'], int(target.get('level') or 0))
+def simulated(data, seed, **options):
+    combat.simulate(data, rng=None if seed is None else random.Random(seed), **options)
+    return combat.simulate.combat
+
+def _fight(start, seed, first):
+    if 'fight' in start:
+        return start['fight'].again(seed)
+    start['fight'] = first()
+    return start['fight']
+
+def combat_of(target, team, drone=None, fever=False, worn=None, seed=None, start=None):
+    kind, level, start = (target['kind'], int(target.get('level') or 0), {} if start is None else start)
     if kind in saison5.KINDS or kind in foes() or kind == INVASION:
-        return season(target, team, drone, fever, worn, seed)
+        return season(target, team, drone, fever, worn, seed, start)
     if kind in CODES:
-        return codeboss(kind, team, drone, fever, worn, seed)
+        return codeboss(kind, team, drone, fever, worn, seed, start)
     crystal = kind == 'cristal'
-    units, dealt, _, dead, _, _ = combat.simulate(fight(team, drone, fever, rally=not crystal, worn=worn), mode=kind, monster_id=kind if crystal else str(WORM + level // 10), rng=None if seed is None else random.Random(seed))
+    played = _fight(start, seed, lambda: simulated(fight(team, drone, fever, rally=not crystal, worn=worn), seed, mode=kind, monster_id=kind if crystal else str(WORM + level // 10)))
+    units, dealt, dead = (played.units, played.dealt, played.dead)
     ours = [i for i in units if i <= 5]
     seconds = (30.0 if crystal else 180.0) if any((i not in dead for i in ours)) else max((dead[i] for i in ours)) / 1000
     damage = {name_of(i, units): dealt[i] for i in (*ours, LORD) if i in units}
@@ -174,7 +185,14 @@ def _arena(kind, chips, level):
     sets = {'0': [[CHIP_TYPES[chip % 100 // 20], str(chip)] for chip in chips if chip % 100 // 20 in CHIP_TYPES]}
     return arena.World(CODES[kind][0], {'pieces': {}, 'heroes': {}, 'drone': sets, 'effects': {'50231': level}})
 
-def codeboss(kind, team, drone, fever, worn, seed):
+def codeboss(kind, team, drone, fever, worn, seed, start):
+    if 'shots' not in start:
+        start['data'], start['shots'] = boss_fight(kind, team, drone, fever, worn)
+    dealt = _fight(start, seed, lambda: simulated(start['data'], seed, mode=CODES[kind][1])).dealt
+    damage = {slot if slot == LORD else team[slot - 1]: value for slot, value in dealt.items() if slot <= 5 or slot == LORD}
+    return {'result': [sum(damage.values()) + start['shots'], 90.0, 0.0, 0.0], 'damage': damage, 'falls': {}, 'troops': 0}
+
+def boss_fight(kind, team, drone, fever, worn):
     made = fight(team, drone, fever, rally=False, worn=worn)
     units, chips = (made['replay'][0]['units'], made['drone']['chips'])
     world = _arena(kind, tuple(sorted(chips)), max(chips.values(), default=3))
@@ -191,10 +209,7 @@ def codeboss(kind, team, drone, fever, worn, seed):
             if share:
                 events.append((float(time), 11, 700105, [('76100', 0.25 * share)], float(expires), (part,)))
     data = {'replay': [{'units': units, 'actions': []}], 'summary': {'ext': {}}, 'content': {}, 'chip_buffs': sorted(events), 'immortal': True}
-    dealt = combat.simulate(data, mode=CODES[kind][1], rng=None if seed is None else random.Random(seed))[1]
-    damage = {slot if slot == LORD else team[slot - 1]: value for slot, value in dealt.items() if slot <= 5 or slot == LORD}
-    shots = world.drone_hit * made['drone']['attack'] * pieces * len(world.volleys)
-    return {'result': [sum(damage.values()) + shots, 90.0, 0.0, 0.0], 'damage': damage, 'falls': {}, 'troops': 0}
+    return (data, world.drone_hit * made['drone']['attack'] * pieces * len(world.volleys))
 
 def play(*args, **more):
     return combat_of(*args, **more)['result']
@@ -212,12 +227,17 @@ def duel(kind, level, resistance, coffee=None, cards=None, field=None):
     chips = {int(k): v for k, v in found['chips'].items() if not k.startswith('7001')}
     return {'kind': 1, 'rally': True, 'attacking': True, 'units': found['units'], 'chips': {12: chips} if chips else {}, 'shots': [], 'lord': True, 'monster': kind, 'armies': found['row']['armies'], 'drone': found['row'].get('drone') or None, 'foe': {'monsterId': None, 'level': level, 'soldier_factor': found['row']['soldier_factor'], 'meta': {}}}
 
-def season(target, team, drone, fever, worn, seed):
-    kind = target['kind']
-    foe = duel(kind, int(target['level']), float(target.get('resistance') or 0), target.get('coffee'), target.get('cards'), target.get('field'))
+def sides(target, team, drone, fever, worn):
+    foe = duel(target['kind'], int(target['level']), float(target.get('resistance') or 0), target.get('coffee'), target.get('cards'), target.get('field'))
     made = fight(team, drone, fever, rally=foe['rally'], worn=worn, cards=foe.get('cards'), protectors=foe.get('protectors'))
-    units, chips = (made['replay'][0]['units'], made['drone'])
-    fights = match.raid(foe, units, chips, seed) if foe['armies'] else [match.play(foe, units, chips, seed)]
+    return (foe, made['replay'][0]['units'], made['drone'])
+
+def season(target, team, drone, fever, worn, seed, start):
+    kind = target['kind']
+    if 'sides' not in start:
+        start['sides'] = sides(target, team, drone, fever, worn)
+    foe, units, chips = start['sides']
+    fights = match.raid(foe, units, chips, seed, start) if foe['armies'] else [_fight(start, seed, lambda: match.play(foe, units, chips, seed))]
     killed, lost, troops = (sum(map(match.destroyed, fights)), sum(map(match.troops_lost, fights)), sum((float(u.get('maxSoldierCount') or 0) for u in units.values())))
     seconds, score, damage, falls = match.raid_result(fights)
     if not foe['armies']:
@@ -232,5 +252,5 @@ def batch(text):
     if job.get('detail'):
         return json.dumps([combat_of(*one) for one in each])
     if 'seeds' in job:
-        return json.dumps([[play(*one, seed=seed) for seed in job['seeds']] for one in each])
+        return json.dumps([[play(*one, seed=seed, start=start) for seed in job['seeds']] for one, start in ((one, {}) for one in each)])
     return json.dumps([play(*one) for one in each])

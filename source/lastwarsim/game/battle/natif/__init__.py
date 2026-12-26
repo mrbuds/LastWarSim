@@ -3,7 +3,9 @@ import collections
 import functools
 import hashlib
 import marshal
+import random
 from pathlib import Path
+from ..journal import Kept as _Kept
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
 FORMAT = 6
@@ -26,7 +28,7 @@ def library():
 
 class Fight:
 
-    def __init__(self, units, out, sheet, factors, end, rows=(), prepare=None):
+    def __init__(self, units, out, sheet, factors, end, rows=(), prepare=None, values=None):
         self.units, self.clock, self.end, self.dead = (units, out[0], end, {})
         self.factor_ours, self.factor_theirs, self.moral = factors
         self.hp, self.dealt, self.taken = ({i: out[4 * i - 3 + n] for i in units} for n in range(3))
@@ -34,7 +36,13 @@ class Fight:
             if out[4 * i] >= 0:
                 self.dead[i] = out[4 * i]
         self.drones = {i: out[4 * i - 2] for i in (11, 12) if out[4 * i - 2]}
-        self._out, self._sheet, self._rows, self._prepare = (out, sheet, rows, prepare)
+        self._out, self._sheet, self._rows, self._prepare, self._values = (out, sheet, rows, prepare, values)
+
+    def again(self, seed):
+        values = self._values[:]
+        del values[-(626 if values[self._sheet.dice] else 1):]
+        values.extend(_dice(random.Random(seed)))
+        return _run(values, self._sheet, self.units, (self.factor_ours, self.factor_theirs, self.moral), self._prepare, False)
 
     @property
     def stats(self):
@@ -55,6 +63,7 @@ class Sheet:
     def __init__(self, values, places, power, grants, dice, skills, end, stats):
         self.values, self.places, self.power, self.grants, self.dice, self.skills, self.end, self.stats = (array.array('d', values), places, power, grants, dice, skills, end, stats)
 _sheets, _known = (collections.OrderedDict(), collections.OrderedDict())
+_sheets_of = _Kept(4000)
 _forces = {}
 
 def play(data, mode, monster_id, settings, rng, prepare, detail=False):
@@ -74,6 +83,9 @@ def play(data, mode, monster_id, settings, rng, prepare, detail=False):
             if len(_sheets) > SHEETS:
                 _sheets.popitem(last=False)
         values = sheet.values
+    return _run(values, sheet, units, factors, prepare, detail)
+
+def _run(values, sheet, units, factors, prepare, detail):
     run, out, lines = (library(), array.array('d', bytes(8 * (58 + 30 + 2 * len(sheet.skills)))), 8000 if detail else 0)
     while True:
         rows = array.array('d', bytes(8 * ROW * lines))
@@ -81,7 +93,7 @@ def play(data, mode, monster_id, settings, rng, prepare, detail=False):
         if refused:
             raise Unsupported('combat refusé par le moteur (code %d)' % refused)
         if not detail or out[57] <= lines:
-            return Fight(units, out, sheet, factors, sheet.end, rows[:ROW * int(out[57])] if detail else (), prepare)
+            return Fight(units, out, sheet, factors, sheet.end, rows[:ROW * int(out[57])] if detail else (), prepare, values)
         lines = int(out[57])
 
 def _key(data, settings):
@@ -115,6 +127,18 @@ def _force(i, unit, stats, original, units):
     key = (i, id(original), pvp.CONTEXT, fm.SOLDIER_SHARE.get(i))
     if original is not None and fm.FORMULA == 'pvp' and (key in _forces):
         return _forces[key][0]
+    whole = (i, unit.get('heroId'), unit.get('maxHp'), unit.get('hpBeforeStart') or unit.get('initHp'), tuple(stats.items()), fm.FORMULA, pvp.CONTEXT, fm.SOLDIER_SHARE.get(i), fm.VICTIM_TYPES.get(i), fm.RALLY, fm.BOSS_TYPE, tuple(fm.IGNORED), fm.TEAM_SCALE.get(i), _immortal)
+    if whole not in _sheets_of:
+        _sheets_of.keep(whole, _forced(i, unit, stats))
+    found = _sheets_of[whole]
+    if original is not None and fm.FORMULA == 'pvp':
+        if len(_forces) > 4 * SHEETS:
+            _forces.clear()
+        _forces[key] = (found, original)
+    return found
+
+def _forced(i, unit, stats):
+    from .. import formule as fm, pvp
     kind, top, block, buffs = (_kind(i), float(unit.get('maxHp') or 0), [], fm.Buffs())
     for magic in (False, True):
         ours = pvp._attack_fixed(buffs, stats, i, kind, magic) if kind == 'overlord' or kind in TYPES else None
@@ -123,12 +147,7 @@ def _force(i, unit, stats, original, units):
         block += [1.0, *theirs[:12], *theirs[13:15]] if theirs else [0.0]
     if fm.FORMULA != 'pvp':
         block += _pve(i, unit, stats)
-    found = (array.array('d', (float(unit.get('hpBeforeStart') or unit.get('initHp') or 0), top, top % 97 / 97)), array.array('d', block))
-    if original is not None and fm.FORMULA == 'pvp':
-        if len(_forces) > 4 * SHEETS:
-            _forces.clear()
-        _forces[key] = (found, original)
-    return found
+    return (array.array('d', (float(unit.get('hpBeforeStart') or unit.get('initHp') or 0), top, top % 97 / 97)), array.array('d', block))
 
 def _pve(i, unit, stats):
     from .. import formule as fm
@@ -237,6 +256,11 @@ class _Numbers(dict):
         self[key] = len(self)
         return self[key]
 
+class _Ref(tuple):
+    pass
+_poses = _Kept(40000)
+_blocks = _Kept(4000)
+
 def pack(c):
     from .. import controles, pvp, regles as rules, simulate as sim
     fm, k = (sim.fm, c.controls)
@@ -256,26 +280,37 @@ def pack(c):
     debuff = functools.cache(lambda buff_id: int(str(row_of(buff_id).get('is_debuff')) == '1'))
     pairs = lambda stats: [len(stats), *(v for name, value in stats for v in (stat(name), value))]
     layer = lambda spec, stack: [spec[0], stat(spec[1]), *spec[2:5], debuff(spec[0]), dies(spec[0]), stack]
+    posed = lambda spec, stack: [spec[0], _Ref(('stat', spec[1])), *spec[2:5], debuff(spec[0]), dies(spec[0]), stack]
     marker = lambda buff_id, stats, cap, at=0: [int(buff_id), dies(buff_id), cap, at, *pairs(stats)]
-    marked = lambda found: marks[found[0], tuple(found[1]), found[2]] if found else -1
+    marked = lambda found: _Ref(('mark', (found[0], tuple(found[1]), found[2]))) if found else -1
     first_row = lambda row: effect_table.get(str((row.get('effect_pvp') or [''])[0])) or {}
-    made = [len(c.made)]
-    for lands, who, buff_id, stats, ends, aimed_at in c.made:
-        cap = int(row_of(buff_id).get('max_level') or 1)
-        targets = [t for t in aimed_at if t in units] if aimed_at is not sim.STRONGEST else ()
-        made += [lands, getattr(lands, 'sent', lands), ends, buff_id, who, cap, debuff(buff_id), dies(buff_id), layers[buff_id, who] if cap > 1 else 0, int(aimed_at is sim.STRONGEST), *pairs(stats), len(targets), *targets, *_flights(lands, targets)]
+    made, here = ([len(c.made)], tuple(units))
+    for pose in c.made:
+        known = _poses.get((id(pose), here))
+        if known is None or known[0] is not pose:
+            lands, who, buff_id, stats, ends, aimed_at = pose
+            cap = int(row_of(buff_id).get('max_level') or 1)
+            targets = [t for t in aimed_at if t in units] if aimed_at is not sim.STRONGEST else ()
+            known = _poses.keep((id(pose), here), (pose, [lands, getattr(lands, 'sent', lands), ends, buff_id, who, cap, debuff(buff_id), dies(buff_id), 0, int(aimed_at is sim.STRONGEST), *pairs(stats), len(targets), *targets, *_flights(lands, targets)], (buff_id, who) if cap > 1 else None, [(11 + 2 * n, name) for n, (name, _) in enumerate(stats) if name.startswith(sim.SHELLS)]))
+        _, numbers, layered, shells = known
+        at = len(made)
+        made += numbers
+        if layered:
+            made[at + 8] = layers[layered]
+        for n, name in shells:
+            made[at + n] = stat(name)
 
     def applied(caster, effect):
         buff_id, kind = (str(effect['pvp_buff_ID']), k._kind(effect))
         row = buff_rows[buff_id]
-        return applies[int(buff_id), {controles.SILENCE: 0, controles.SHIELD: 1, controles.GUARD: 2}[kind], int(effect.get('pvp_pos_num') or 1), int(str(effect.get('pvp_pos_condition') or '0') == '5'), {'8': 8, '2': 2}.get(str(effect.get('pvp_other_condition') or '0'), 0), int(str((effect.get('target_type') or [4])[0]) != '0'), k._lasts(buff_id), float(str(row['para']).split(';')[0]) if kind == controles.SHIELD else 0.0, int(row.get('max_level') or 1), pvp.block_factor([buff_id]), float(effect.get('horizontal_speed') or 0), turns['égalité' if kind == controles.SILENCE else 'tour', caster, buff_id]]
+        return _Ref(('apply', ((int(buff_id), {controles.SILENCE: 0, controles.SHIELD: 1, controles.GUARD: 2}[kind], int(effect.get('pvp_pos_num') or 1), int(str(effect.get('pvp_pos_condition') or '0') == '5'), {'8': 8, '2': 2}.get(str(effect.get('pvp_other_condition') or '0'), 0), int(str((effect.get('target_type') or [4])[0]) != '0'), k._lasts(buff_id), float(str(row['para']).split(';')[0]) if kind == controles.SHIELD else 0.0, int(row.get('max_level') or 1), pvp.block_factor([buff_id]), float(effect.get('horizontal_speed') or 0)), ('égalité' if kind == controles.SILENCE else 'tour', caster, buff_id))))
     for i, unit in units.items():
         for skill_id in unit.get('skillLevels') or {}:
             number[i, int(skill_id)]
     for key in (*c.shot_info, *((i, int(rules.PEBBLE)) for i, *_ in c.summons), *((i, found[0]) for (i, _), several in c.followers.items() for found in several)):
         number[key]
-    skills = []
-    for who, skill_id in number:
+
+    def block(who, skill_id):
         row, rule = (c.skills.get(str(skill_id)) or {}, c._aim_rule(skill_id))
         flying, key = (first_row(row), (who, skill_id))
         level = (units[who].get('skillLevels') or {}).get(str(skill_id), 1)
@@ -295,29 +330,47 @@ def pack(c):
             if '{1} charge' in str(entry.get('desc_fr') or '') and len(parts) > 1 and parts[1].startswith('0,'):
                 grant = int(float(parts[1].split(',')[1]))
         place = rule[1] if rule else '0'
-        skills += [skill_id, shot[2] if shot else 0.0, float(flying.get('horizontal_speed') or 0), float(flying.get('damage_delay') or 0), c.effects[who].get('75650' if normal else '75750', 0.0), c._turn(who, skill_id) if row else 0.0, stun[0], stun[1], charge[1] if charge else 0.0, *(dot[1:4] if dot else (0.0, 0.0, 0.0)), taunt[1] if taunt else 0.0, mean if abs(mean - round(mean)) > 0.1 else 0.0, rules.BOSS_SHOTS.get(str(skill_id), 1.0), who, normal, bool(c._energy(skill_id)), bool(rule), int(place) if place in ('0', '4', '5', '6', '9', '10', '12', '14') else 3, 2 if rule and rule[2] == '2' else 6 if rule and rule[2] == '6' and (str(rule[0].get('pvp_other_condition_para')) == '50015') else 0, rule[3] if rule else 1, int(rule[0].get('pvp_cast_count') or 1) if rule else 1, shot[0] if shot else 1, silent, stat_at.get(sim.SHELLS + str(row.get('group')), -1), str(skill_id)[-2:-1] == '5' and (not normal), key in k.stuns, stun[2], stun[3], skill_id == controles.NEEDLE and c.plays(who), slots[charge[0]] if charge else -1, bool(dot and c._owns_buff(who, rules.ECHO_BUFF)), who in c.layered and (not normal) and ('500960' in (units[who].get('skillLevels') or {})), bool(str(row.get('is_normal_attack')) == '1' and int(flying.get('damage_delay') or 0)), c.camp_of[who].types['3'] if 'pour chaque héros Avion' in c._text(skill_id) else -1, bool(dot), slots[dot[0]] if dot else 0, dot[4] if dot else 0, grant, bool(shot and shot[1]), bool(legacy and shot and c._salvo(skill_id)), str(row.get('is_normal_attack')) == '1', bool(aims), int(spot[0]) if spot[0] in ('3', '4', '9', '10', '14') else 0, 2 if spot[1] == '2' else 0, int(aims.get('pvp_pos_num') or 1) if aims else 1, legacy, bool(taunt), taunt[0] if taunt else 0, taunt[2] if taunt else 0, marked(c.tactic_marks.get(key)), marked(c.marks.get(key))]
+        skills = [skill_id, shot[2] if shot else 0.0, float(flying.get('horizontal_speed') or 0), float(flying.get('damage_delay') or 0), c.effects[who].get('75650' if normal else '75750', 0.0), c._turn(who, skill_id) if row else 0.0, stun[0], stun[1], charge[1] if charge else 0.0, *(dot[1:4] if dot else (0.0, 0.0, 0.0)), taunt[1] if taunt else 0.0, mean if abs(mean - round(mean)) > 0.1 else 0.0, rules.BOSS_SHOTS.get(str(skill_id), 1.0), who, normal, bool(c._energy(skill_id)), bool(rule), int(place) if place in ('0', '4', '5', '6', '9', '10', '12', '14') else 3, 2 if rule and rule[2] == '2' else 6 if rule and rule[2] == '6' and (str(rule[0].get('pvp_other_condition_para')) == '50015') else 0, rule[3] if rule else 1, int(rule[0].get('pvp_cast_count') or 1) if rule else 1, shot[0] if shot else 1, silent, _Ref(('shell', sim.SHELLS + str(row.get('group')))), str(skill_id)[-2:-1] == '5' and (not normal), key in k.stuns, stun[2], stun[3], skill_id == controles.NEEDLE and c.plays(who), _Ref(('slot', charge[0])) if charge else -1, bool(dot and c._owns_buff(who, rules.ECHO_BUFF)), who in c.layered and (not normal) and ('500960' in (units[who].get('skillLevels') or {})), bool(str(row.get('is_normal_attack')) == '1' and int(flying.get('damage_delay') or 0)), c.camp_of[who].types['3'] if 'pour chaque héros Avion' in c._text(skill_id) else -1, bool(dot), _Ref(('slot', dot[0])) if dot else 0, dot[4] if dot else 0, grant, bool(shot and shot[1]), bool(legacy and shot and c._salvo(skill_id)), str(row.get('is_normal_attack')) == '1', bool(aims), int(spot[0]) if spot[0] in ('3', '4', '9', '10', '14') else 0, 2 if spot[1] == '2' else 0, int(aims.get('pvp_pos_num') or 1) if aims else 1, legacy, bool(taunt), taunt[0] if taunt else 0, taunt[2] if taunt else 0, marked(c.tactic_marks.get(key)), marked(c.marks.get(key))]
         if taunt:
             for i in range(1, 15):
-                since, refused = c.immune.get(i, (0.0, ()))
-                skills.append(since if c.taunt_buffs[key] in refused else float('inf'))
+                skills.append(_Ref(('immune', (i, c.taunt_buffs[key]))))
         weak, own = (c._weaken_specs(*key) if fm.FORMULA != 'codeboss' else (), c._self_specs(who, skill_id, level) if c.plays(who) else ())
         skills.append(len(weak))
         for spec in weak:
-            skills += layer(spec, stacks['coup', spec[0], who])
+            skills += posed(spec, _Ref(('stack', ('coup', spec[0], who))))
         skills.append(len(own))
         for spec in own:
-            skills += layer(spec, stacks['soi', spec[0], who])
+            skills += posed(spec, _Ref(('stack', ('soi', spec[0], who))))
         cast, landed, after = (k.on_cast.get(key, ()), k.on_normal.get(key, ()), c.followers.get(key, ()))
         skills.append(len(cast))
         for every, effect in cast:
             skills += [every, applied(who, effect)]
         skills.append(len(landed))
         for every, effect in landed:
-            skills += [every, applied(who, effect), counters[who, effect.get('id')]]
+            skills += [every, applied(who, effect), _Ref(('counter', (who, effect.get('id'))))]
         skills.append(len(after))
         for follow_id, coefficient, magic in after:
             aim = first_row(c.skills[str(follow_id)])
-            skills += [number[who, follow_id], coefficient, magic, slots[int(aim['pvp_other_condition_para'])] if str(aim.get('pvp_other_condition')) == '7' else -1]
+            skills += [_Ref(('skill', (who, follow_id))), coefficient, magic, _Ref(('slot', int(aim['pvp_other_condition_para']))) if str(aim.get('pvp_other_condition')) == '7' else -1]
+        return skills
+    since = lambda i, buff: c.immune[i][0] if i in c.immune and buff in c.immune[i][1] else float('inf')
+    numbered = {'stat': stat, 'shell': lambda name: stat_at.get(name, -1), 'stack': stacks.__getitem__, 'slot': slots.__getitem__, 'counter': counters.__getitem__, 'mark': marks.__getitem__, 'skill': number.__getitem__, 'immune': lambda key: since(*key), 'apply': lambda key: applies[*key[0], turns[key[1]]]}
+    kept = {}
+    for i, unit in units.items():
+        nature, types = (unit.get('stat') or {}, c.camp_of[i].types)
+        kept[i] = _blocks.setdefault((i, unit.get('heroId'), tuple((unit.get('skillLevels') or {}).items()), c.effects[i].get('75650', 0.0), c.effects[i].get('75750', 0.0), nature.get('magicDamage'), nature.get('physicalDamage'), types['1'], types['2'], types['3'], fm.FORMULA, fm.MONSTER, sim._loaded, c.awake, c.plays(i), tuple(c.dot_parts.items())), {})
+    if len(_blocks) > _blocks.most:
+        _blocks.clear()
+    skills = []
+    for who, skill_id in number:
+        if skill_id not in kept[who]:
+            numbers = block(who, skill_id)
+            kept[who][skill_id] = (numbers, [(n, *v) for n, v in enumerate(numbers) if type(v) is _Ref])
+        numbers, refs = kept[who][skill_id]
+        at = len(skills)
+        skills += numbers
+        for n, kind, key in refs:
+            skills[at + n] = numbered[kind](key)
     settings = (c.enemy_const, None, c.ours_const, c.ours_cap)
     out = [FORMAT, RULE[fm.FORMULA], c.awake, c.immortal, TYPES[fm.BOSS_TYPE], fm.POWER, len(units)]
     power, mults, places, near = (5, _mults(units, (c.factor_ours, c.factor_theirs, c.moral), settings), [], {})
