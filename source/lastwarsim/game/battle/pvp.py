@@ -2,7 +2,8 @@ from . import formule as fm
 from .journal import table
 BASE_RATES = ('50', '56')
 REINFORCED = 'renfort'
-ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58'))}
+ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',))}
+CAMP_RATES = {8: ('75350', '75351')}
 ZONE_ATTACK = {kind: ('75170', '75976') for kind in (9, REINFORCED, 10, 20)}
 FIELD_RATES = {'90154': 1.0, '90155': -1.0}
 GARRISON_BONUS = '94044'
@@ -27,7 +28,8 @@ def set_context(battle_type, reinforcement=False):
 def _rate(stats, family, spot, hero_type):
     suffixes = BASE_RATES + TYPE_SUFFIX[hero_type] + ROLE_RATES[CONTEXT][1 if fm.enemy_slot(spot) else 0]
     zone = ZONE_ATTACK.get(CONTEXT, ()) if family == '751' else ()
-    return 1.0 + sum((stats.get(k, 0.0) for k in (*(family + s for s in suffixes), *zone))) + sum((sign * stats.get(k, 0.0) for k, sign in FIELD_RATES.items()))
+    own = CAMP_RATES[CONTEXT][1 if fm.enemy_slot(spot) else 0] if CONTEXT in CAMP_RATES else None
+    return 1.0 + stats.get(own, 0.0) + sum((stats.get(k, 0.0) for k in (*(family + s for s in suffixes), *zone))) + sum((sign * stats.get(k, 0.0) for k, sign in FIELD_RATES.items()))
 
 def _attack_fixed(buffs, attacker, caster, mine, magic):
     from ..boss import damage as cb
