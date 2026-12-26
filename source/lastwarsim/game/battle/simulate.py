@@ -155,6 +155,10 @@ def embedded_damage(row, level):
     if str(row.get('id')) in rules.SERVER_RATE:
         base, gain = (value * float(row['damage_ratio']) for value in rules.SERVER_RATE[str(row['id'])])
     return ({**row, 'bullet': str(attack['pvp_bullet'])}, base + gain * level)
+
+def harmless(row):
+    lines = [ct.table('lw_hero_skill_effect_pvp').get(str(i)) for i in row.get('effect_pvp') or []]
+    return any(lines) and (not any((e and e.get('pvp_bullet') for e in lines))) and (embedded_damage(row, 1)[1] is None)
 _schedules, _supports = (ct.Kept(), ct.Kept())
 
 def schedule(unit, skills, bullets):
@@ -169,6 +173,8 @@ def _schedule(unit, magic, skills, bullets):
     for skill_id, level in (unit.get('skillLevels') or {}).items():
         row = skills.get(str(skill_id))
         if not row or (fm.FORMULA == 'pvp' and str(row.get('pvp_triggerType') or '0') not in ('0', 'None')):
+            continue
+        if fm.FORMULA == 'pvp' and harmless(row):
             continue
         coefficient = monster_lord_coefficient(row, level) if int(skill_id) >= rules.MONSTER_LORD and lord_group(row) == '800000' else ct.skill_coefficient(row, level)
         if not coefficient:
