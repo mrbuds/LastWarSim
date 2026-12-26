@@ -6,12 +6,12 @@ import marshal
 from pathlib import Path
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
-FORMAT = 4
+FORMAT = 5
 RULE = {'pvp': 0, 'saison': 1, 'codeboss': 2}
 STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056')
 SOLDIERS = ('50066', '50068', '50070')
 CHANGING = {'maxHp', 'hpBeforeStart', 'initHp', 'maxSoldierCount', 'red', 'black', 'source', 'entamee'}
-ROW, HEAD = (9, 22)
+ROW, HEAD = (9, 23)
 SHEETS = 400
 TYPES = {'tank': 1, 'missile': 2, 'air': 3}
 
@@ -178,11 +178,11 @@ def _mults(units, factors, settings):
     out = {}
     for i, unit in units.items():
         if not (i <= 5 or i == 13):
-            out[i] = (foe, foe)
+            out[i] = (foe, foe, theirs * enemy_const)
         elif fm.FORMULA == 'pvp':
-            out[i] = (mine, mine)
+            out[i] = (mine, mine, ours)
         else:
-            out[i] = (ours * (min(max(moral * moral_rules.card_share(unit), 1.0), ours_cap) * ours_const), lord)
+            out[i] = (ours * (min(max(moral * moral_rules.card_share(unit), 1.0), ours_cap) * ours_const), lord, ours)
     return out
 
 def _refresh(sheet, data, monster_id, units, factors, settings, rng):
@@ -195,8 +195,8 @@ def _refresh(sheet, data, monster_id, units, factors, settings, rng):
         life, block = _force(i, units[i], journal.effect_of(units[i]), unit if unit and manches.source(unit) is unit else None, units)
         if len(block) != length:
             raise ValueError('fiche %d' % i)
-        values[at + 3], values[at + 4] = mults[i]
-        values[at + 7:at + 10], values[at + HEAD:at + HEAD + length] = (life, block)
+        values[at + 3], values[at + 4], values[at + 5] = mults[i]
+        values[at + 8:at + 11], values[at + HEAD:at + HEAD + length] = (life, block)
     values[sheet.power] = fm.POWER
     if sheet.grants:
         values[sheet.grants:sheet.dice] = array.array('d', _grants(sim.shield_events(units, sim.ct.table('lw_hero_skill'), data, min(sheet.end, rules.HORIZON_MS), monster_id)))
@@ -262,7 +262,7 @@ def pack(c):
     for i, unit in units.items():
         for skill_id in unit.get('skillLevels') or {}:
             number[i, int(skill_id)]
-    for key in (*c.shot_info, *((i, found[0]) for (i, _), several in c.followers.items() for found in several)):
+    for key in (*c.shot_info, *((i, int(rules.PEBBLE)) for i, *_ in c.summons), *((i, found[0]) for (i, _), several in c.followers.items() for found in several)):
         number[key]
     skills = []
     for who, skill_id in number:
@@ -371,6 +371,11 @@ def pack(c):
     out += [len(k.surges), *(v for surge in sorted(k.surges) for v in surge), len(c.assaults)]
     for when, period, leader, _ in c.assaults:
         out += [when, period, leader, rules.MARSHALL_ARM in (units[leader].get('skillLevels') or {})]
+    out.append(len(c.summons))
+    for who, tactic, coefficient, magic in c.summons:
+        name, amount = sim.buff_para(buff_rows[rules.PEBBLE_AURA])
+        less = sum((float(c.effects[who].get(k, 0.0)) for k in rules.PEBBLE_LACKS if k not in fm.IGNORED)) if fm.FORMULA != 'pvp' and who <= 5 else 0.0
+        out += [who, number[who, tactic], number[who, int(rules.PEBBLE)], magic, coefficient, less, int(rules.PEBBLE_AURA), stat(name), amount, debuff(rules.PEBBLE_AURA), dies(rules.PEBBLE_AURA), *_summon_flights(who <= 5)]
     out += [c.next_volley, rules.DRONE_FLIGHT_MS, len(c.volleys)]
     for owner, count, values, (buff_id, name, value, lasting) in c.volleys:
         kind = {'joueur': 1, 'nôtre': 2, 'monstre': 3}[values[0]] if isinstance(values, tuple) else 0
@@ -392,6 +397,11 @@ def pack(c):
     if len(stat_at) - sum((n == -1 for n in stat_at.values())) > 64:
         raise Unsupported('combat que combat.c ne sait pas jouer')
     return Sheet(out, places, power, grants if any((who not in (11, 12) for _, who, *_ in c.grants)) else 0, dice, list(number), c.end, {n: s for s, n in stat_at.items() if n >= 0})
+
+@functools.cache
+def _summon_flights(attacker):
+    from .. import geometrie as geo
+    return tuple((geo.summon_flight_ms(attacker, i) if i <= 10 or i in (13, 14) else 0.0 for i in range(1, 15)))
 
 @functools.cache
 def _distances(a, b):

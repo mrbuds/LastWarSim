@@ -605,6 +605,7 @@ class Combat:
         self.end = limit or ((data.get('summary') or {}).get('ext') or {}).get('totalTime') or 10 ** 9
         self.horizon = min(self.end, rules.HORIZON_MS)
         self._schedule_skills()
+        self.summons = self._pebbles()
         self.layered = {i for i, unit in units.items() if any((next(iter((CATALOG['skills'].get(str(k)) or {}).get('effects', {}).values()), {}).get('pvp_cast_count_buff') for k in unit.get('skillLevels') or {}))}
         self.data = data
         chip = drone_buffs(data, self.skills, self.horizon, monster_id)
@@ -664,6 +665,18 @@ class Combat:
                 if normal:
                     self.normal_info.setdefault(i, (skill_id, coefficient, magic))
                 heapq.heappush(self.queue, (first + self._turn(i, skill_id), i, skill_id, coefficient, magic, period))
+
+    def _pebbles(self):
+        out = []
+        for i, unit in self.units.items():
+            levels = unit.get('skillLevels') or {}
+            if rules.PEBBLE_OWNER in {str(k) for k in levels} and self.plays(i):
+                group = str(self.skills[rules.PEBBLE]['triggerParam'])
+                tactic = next((int(k) for k in levels if str((self.skills.get(str(k)) or {}).get('group')) == group), None)
+                stat = unit.get('stat') or {}
+                if tactic:
+                    out.append((i, tactic, ct.skill_coefficient(self.skills[rules.PEBBLE], 1), (stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0)))
+        return out
 
     def _init_vortex(self):
         buff = self.buff_rows['501740']

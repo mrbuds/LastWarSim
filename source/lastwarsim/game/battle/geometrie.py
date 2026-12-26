@@ -4,6 +4,7 @@ LORD_AIMED = (-5.0, 0.0)
 LORD_PLACE = {13: (5.0, 8.4), 14: (-5.0, 0.0)}
 DRONE_PLACE = (0.0, 10.74)
 GAP = 22.4
+SUMMON_PLACE = {True: (-2.9, 14.63), False: (-2.9, -6.24)}
 SPEED = 20.0
 SPEED_UNIT = 1.25
 
@@ -30,6 +31,9 @@ def flight_ms(caster, target, speed=SPEED):
 
 def drone_flight_ms(target, speed=SPEED):
     return 1000.0 * _between(DRONE_PLACE, _place(target, LORD_PLACE), False) / (SPEED_UNIT * speed)
+
+def summon_flight_ms(attacker, target, speed=SPEED):
+    return 1000.0 * _between(SUMMON_PLACE[attacker], _place(target, LORD_PLACE), True) / (SPEED_UNIT * speed)
 
 def arrival_ms(effect, caster, targets, dice=None):
     speed = float(effect.get('horizontal_speed') or 0)
