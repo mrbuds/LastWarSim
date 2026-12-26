@@ -2,9 +2,13 @@ from . import formule as fm
 from .journal import table
 BASE_RATES = ('50', '56')
 REINFORCED = 'renfort'
-ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',))}
-CAMP_RATES = {8: ('75350', '75351')}
+BASE, BASE_REINFORCED = ('base', 'base_renfort')
+ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',)), BASE: (('72', '59', '61'), ('73', '52')), BASE_REINFORCED: (('72', '59', '61'), ('73', '58'))}
+CAMP_RATES = {8: ('75350', '75351'), **dict.fromkeys((BASE, BASE_REINFORCED), (None, '94043'))}
 ZONE_ATTACK = {kind: ('75170', '75976') for kind in (9, REINFORCED, 10, 20)}
+ZONE_ATTACK |= dict.fromkeys((BASE, BASE_REINFORCED), ('75174', '75176'))
+WAR_FEVER = '75973'
+RALLY_RATE = '57'
 FIELD_RATES = {'90154': 1.0, '90155': -1.0}
 GARRISON_BONUS = '94044'
 DEFAULT_TYPE = 11
@@ -17,16 +21,22 @@ TYPE_SUFFIX = {'tank': ('53', '66'), 'missile': ('54', '67'), 'air': ('55', '68'
 
 def reinforced(content):
     owner, defender = (content.get('ext.battlePointOwnerUid'), content.get('ext.defenderUid'))
-    return content.get('ext.battleType') == 9 and bool(owner and defender) and (str(owner) != str(defender))
+    return content.get('ext.battleType') in (9, None) and bool(owner and defender) and (str(owner) != str(defender))
+
+def battle_type(content):
+    kind = content.get('ext.battleType')
+    return BASE if kind is None and content.get('ext.battlePointOwnerUid') else kind
 
 def set_context(battle_type, reinforcement=False):
     global CONTEXT
-    battle_type = REINFORCED if reinforcement and battle_type == 9 else battle_type
+    battle_type = {9: REINFORCED, BASE: BASE_REINFORCED}.get(battle_type, battle_type) if reinforcement else battle_type
     CONTEXT = battle_type if battle_type in ROLE_RATES else DEFAULT_TYPE
     return CONTEXT
 
 def _rate(stats, family, spot, hero_type):
     suffixes = BASE_RATES + TYPE_SUFFIX[hero_type] + ROLE_RATES[CONTEXT][1 if fm.enemy_slot(spot) else 0]
+    if CONTEXT in (BASE, BASE_REINFORCED) and (not fm.enemy_slot(spot)) and stats.get(GARRISON_BONUS):
+        suffixes += (RALLY_RATE,)
     zone = ZONE_ATTACK.get(CONTEXT, ()) if family == '751' else ()
     own = CAMP_RATES[CONTEXT][1 if fm.enemy_slot(spot) else 0] if CONTEXT in CAMP_RATES else None
     return 1.0 + stats.get(own, 0.0) + sum((stats.get(k, 0.0) for k in (*(family + s for s in suffixes), *zone))) + sum((sign * stats.get(k, 0.0) for k, sign in FIELD_RATES.items()))
@@ -43,7 +53,7 @@ def _attack_fixed(buffs, attacker, caster, mine, magic):
             else:
                 flat = get(cb.WEAPON_ATTACK, 0.0) + get(cb.OVERLORD_ATTACK, 0.0)
                 scaled = attacker['50015'] - flat + (1 + get(cb.SOLDIER_BONUS, 0.6)) * attacker['50068'] + _rate(attacker, '751', caster, mine) * attacker['50007'] - get(cb.HERO_ATTACK, 0.0)
-            keys = [k for k in cb.COMMON_ADD + (cb.MAGIC_ADD if magic else cb.PHYSICAL_ADD) + cb.REPORT_TYPE_ADD.get(mine, ()) if k not in IGNORED_BONUS]
+            keys = [k for k in cb.COMMON_ADD + (cb.MAGIC_ADD if magic else cb.PHYSICAL_ADD) + cb.REPORT_TYPE_ADD.get(mine, ()) if k not in IGNORED_BONUS or (k == WAR_FEVER and CONTEXT in (BASE, BASE_REINFORCED))]
             found = (flat, scaled, 1 + get('75160', 0.0), fm.SOLDIER_SHARE.get(caster, 1.0), get('50007', 0.0), 1 + sum((get(k, 0.0) for k in keys)) + get(GARRISON_BONUS, 0.0), get('76000', 0.0), get('76002' if magic else '76001', 0.0), get('71058', 0.0), get(cb.COUNTER_DAMAGE, 0.0), cb.COUNTERED_BY.get(mine), cb.COUNTER_FACTOR)
         known = buffs.fixed[key] = (attacker, found)
     return known[1]

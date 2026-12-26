@@ -11,7 +11,7 @@
 #include <string.h>
 #include <stdint.h>
 
-#define FORMAT 5
+#define FORMAT 6
 #define SUMMON_FALL 1000.0                              /* MESURE (10 chutes sur 10) : de la chute de Carlie à l'arrivée de Pebble */
 #define SLOTS 15
 #define STATS 64
@@ -81,7 +81,7 @@ typedef struct {
     int known[SLOTS], layered[SLOTS], breaker[SLOTS], arm_skill[SLOTS], normal[SLOTS], normal_magic[SLOTS], vortex[SLOTS], owner500960[SLOTS];
     double base50007[SLOTS], hp[SLOTS], top[SLOTS], phase[SLOTS], base_attack[SLOTS], crit[SLOTS], critx[SLOTS], critres[SLOTS], critxres[SLOTS], normal_coef[SLOTS], vortex_value, arm_coef, arm_speed;
     Ours ours[SLOTS][2]; Theirs theirs[SLOTS][2]; Pve pve[SLOTS];
-    int rules, both, awake, immortal, boss_type, plays[SLOTS]; double power, mult[SLOTS][2], alone[SLOTS], *log; int nlog, rlog; double dot_total[SLOTS]; int dot_hits[SLOTS];
+    int rules, both, awake, immortal, boss_type, plays[SLOTS]; double power, mult[SLOTS][2], alone[SLOTS], morale[SLOTS], card[SLOTS], *log; int nlog, rlog; double dot_total[SLOTS]; int dot_hits[SLOTS];
     double between[SLOTS][SLOTS], aim[SLOTS][SLOTS];
     double factor[2], limit, layer_bonus, layer_cap_all, blast_at, blast_delay, blast_part, echo_delay, follow_delay, assault_lasts, charged_cap, drone_period, distract, disturb_hit, disturb_tactic, reset_delay, surge_lasts;
     int blast_wide, vortex_stat, vortex_dies, layer_dies, arm_every, breaker_every, near_ok[2];
@@ -742,6 +742,11 @@ static void hunt(Fight *f, int caster, double expected, Skill *by) {
         deliver(f, f->clock, &f->skill[c->hunt], target, c->burst, 0, f->clock + flight(f, c->lord, target, 20.0), 1);
     }
 }
+/* Between players, morale is unit against unit: each one's own "Morale Boost" cards raise its hits and lower those it takes. Elsewhere `morale` is 0: already in `mult`. */
+static double edge(const Fight *f, int caster, int target) {
+    double plain = f->mult[caster][target == 14];
+    return f->morale[caster] ? plain * least(most(f->morale[caster] / f->card[target], 1.0), 2.0) : plain;
+}
 static double hit(Fight *f, const Event *e, Summon *by) {
     Skill *s = &f->skill[e->skill]; int caster = e->caster, target = e->target, n = e->n, normal = s->normal, magic = s->energy || (e->magic && (f->both || mine(caster)));
     double clock = f->clock, val;
@@ -753,7 +758,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     val = strike(f, caster, target, e->coef, magic, 1.0, clock);
     if (by && f->rules == CODEBOSS) val /= f->power;
     if (!val) { if (by) f->slot[caster].fresh = 0; return 0.0; }
-    double plain = val, ratio = by ? f->alone[caster] : f->mult[caster][target == 14];
+    double plain = val, ratio = by ? f->alone[caster] : edge(f, caster, target);
     const double *a = totals(f, caster, clock), *b = totals(f, target, clock);
     double rate = least(most(f->crit[caster] - f->critres[target] + a[CRIT] - b[CRITRES], 0.0), 1.0);
     if (f->dice) rate = uniform(f) < rate ? 1.0 : 0.0;
@@ -823,7 +828,7 @@ static void echo(Fight *f, const Event *e) {
     if (f->dead[caster] || !r) return;
     int turn = f->turn_echo[caster]++, target = one_of(f, rear, r, turn);
     double plain = strike(f, caster, target, e->coef, e->magic, 1.0, f->clock);
-    if (plain) ignite(f, s, target, f->clock, plain * f->mult[caster][target == 14] * burn(f, s, target, e->coef, e->magic) * (1.0 - total(f, target, FURY, f->clock)));
+    if (plain) ignite(f, s, target, f->clock, plain * edge(f, caster, target) * burn(f, s, target, e->coef, e->magic) * (1.0 - total(f, target, FURY, f->clock)));
 }
 static void counter(Fight *f, int hero, int attacker) {
     Camp *c = &f->camp[mine(hero)]; double clock = f->clock; int open = 0;
@@ -1031,7 +1036,7 @@ static void load(Fight *f) {
         int i = entier(f); if (i < 1 || i >= SLOTS) { f->bad = 9; return; }
         f->order[k] = i; f->here[i] = 1; f->plays[i] = entier(f); f->base50007[i] = lire(f); f->mult[i][0] = lire(f); f->mult[i][1] = lire(f); f->alone[i] = lire(f); f->known[i] = entier(f); f->type[i] = entier(f); f->hp[i] = lire(f); f->top[i] = lire(f); f->phase[i] = lire(f); f->base_attack[i] = lire(f);
         f->crit[i] = lire(f); f->critx[i] = lire(f); f->critres[i] = lire(f); f->critxres[i] = lire(f);
-        f->layered[i] = entier(f); f->breaker[i] = entier(f); f->arm_skill[i] = entier(f); f->normal[i] = entier(f); f->normal_coef[i] = lire(f); f->normal_magic[i] = entier(f); f->vortex[i] = entier(f);
+        f->layered[i] = entier(f); f->breaker[i] = entier(f); f->arm_skill[i] = entier(f); f->normal[i] = entier(f); f->normal_coef[i] = lire(f); f->normal_magic[i] = entier(f); f->vortex[i] = entier(f); f->morale[i] = lire(f); f->card[i] = lire(f);
         f->soak[i] = grab(f, 256, sizeof(Soak));
         for (int m = 0; m < 2; m++) {
             Ours *o = &f->ours[i][m]; Theirs *t = &f->theirs[i][m];

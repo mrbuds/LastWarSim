@@ -6,12 +6,12 @@ import marshal
 from pathlib import Path
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
-FORMAT = 5
+FORMAT = 6
 RULE = {'pvp': 0, 'saison': 1, 'codeboss': 2}
 STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056')
 SOLDIERS = ('50066', '50068', '50070')
 CHANGING = {'maxHp', 'hpBeforeStart', 'initHp', 'maxSoldierCount', 'red', 'black', 'source', 'entamee'}
-ROW, HEAD = (9, 23)
+ROW, HEAD = (9, 25)
 SHEETS = 400
 TYPES = {'tank': 1, 'missile': 2, 'air': 3}
 
@@ -174,20 +174,29 @@ def _mults(units, factors, settings):
     ours, theirs, moral = factors
     enemy_const, _, ours_const, ours_cap = settings
     foe = theirs * enemy_const / (1.0 / min(max(1.0 / moral, 1.0), 2.0) if moral else 1.0)
-    mine, lord = (ours * (min(max(moral, 1.0), ours_cap) * ours_const), ours * (ours_cap * ours_const))
+    lord = ours * (ours_cap * ours_const)
     out = {}
     for i, unit in units.items():
         if not (i <= 5 or i == 13):
-            out[i] = (foe, foe, theirs * enemy_const)
+            alone = theirs * enemy_const
+            out[i] = (alone, alone, alone) if fm.FORMULA == 'pvp' else (foe, foe, alone)
         elif fm.FORMULA == 'pvp':
-            out[i] = (mine, mine, ours)
+            out[i] = (ours * ours_const, ours * ours_const, ours)
         else:
             out[i] = (ours * (min(max(moral * moral_rules.card_share(unit), 1.0), ours_cap) * ours_const), lord, ours)
     return out
 
+def _morales(units, moral):
+    from .. import formule as fm, moral as moral_rules
+    if fm.FORMULA != 'pvp':
+        return dict.fromkeys(units, (0.0, 1.0))
+    cards = {i: moral_rules.card_share(unit) for i, unit in units.items()}
+    return {i: ((moral if i <= 5 or i == 13 else 1.0 / moral if moral else 0.0) * card, card) for i, card in cards.items()}
+
 def _refresh(sheet, data, monster_id, units, factors, settings, rng):
     from .. import formule as fm, journal, manches, regles as rules, simulate as sim
     values, given, mults = (array.array('d', sheet.values), data['replay'][0]['units'], _mults(units, factors, settings))
+    morales = _morales(units, factors[2])
     global _immortal
     _immortal = bool(data.get('immortal'))
     for i, at, length in sheet.places:
@@ -196,6 +205,7 @@ def _refresh(sheet, data, monster_id, units, factors, settings, rng):
         if len(block) != length:
             raise ValueError('fiche %d' % i)
         values[at + 3], values[at + 4], values[at + 5] = mults[i]
+        values[at + HEAD - 2], values[at + HEAD - 1] = morales[i]
         values[at + 8:at + 11], values[at + HEAD:at + HEAD + length] = (life, block)
     values[sheet.power] = fm.POWER
     if sheet.grants:
@@ -311,11 +321,12 @@ def pack(c):
     settings = (c.enemy_const, None, c.ours_const, c.ours_cap)
     out = [FORMAT, RULE[fm.FORMULA], c.awake, c.immortal, TYPES[fm.BOSS_TYPE], fm.POWER, len(units)]
     power, mults, places, near = (5, _mults(units, (c.factor_ours, c.factor_theirs, c.moral), settings), [], {})
+    morales = _morales(units, c.moral)
     for i, unit in units.items():
         stats, kind = (c.effects[i], _kind(i))
         shot = c.normal_info.get(i)
         life, block = _force(i, unit, stats, None, units)
-        head = [i, c.plays(i), float(stats.get('50007') or 0.0), *mults[i], kind == 'overlord' or kind in TYPES, TYPES.get(kind, 0), *life, stats.get('50015') or stats.get('50007', 0.0) * (1 + stats.get('75150', 0.0)), stats.get('50011', 0.0), stats.get('50012', 2.0 if saison else 2.12), stats.get('50153', 0.0), stats.get('50154', 0.0), i in c.layered, i in c.breakers, number.get((i, int(rules.ARMOR_BREAKER)), -1), number[i, shot[0]] if shot and c.plays(i) else -1, shot[1] if shot else 0.0, bool(shot and shot[2]), c.vortex.get(i, 0)]
+        head = [i, c.plays(i), float(stats.get('50007') or 0.0), *mults[i], kind == 'overlord' or kind in TYPES, TYPES.get(kind, 0), *life, stats.get('50015') or stats.get('50007', 0.0) * (1 + stats.get('75150', 0.0)), stats.get('50011', 0.0), stats.get('50012', 2.0 if saison else 2.12), stats.get('50153', 0.0), stats.get('50154', 0.0), i in c.layered, i in c.breakers, number.get((i, int(rules.ARMOR_BREAKER)), -1), number[i, shot[0]] if shot and c.plays(i) else -1, shot[1] if shot else 0.0, bool(shot and shot[2]), c.vortex.get(i, 0), *morales[i]]
         places.append((i, len(out), len(block)))
         out += head
         out += block

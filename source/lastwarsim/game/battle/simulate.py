@@ -121,12 +121,12 @@ def build(data, monster_id=None):
     fm.VICTIM_TYPES = {i: {'1': 'tank', '2': 'missile', '3': 'air'}.get(str((ct.table('lw_hero').get(str(u.get('heroId'))) or {}).get('army_type'))) for i, u in units.items() if i not in LORDS}
     if fm.FORMULA == 'pvp':
         content = data.get('content') or {}
-        pvp.set_context(content.get('ext.battleType'), pvp.reinforced(content))
+        pvp.set_context(pvp.battle_type(content), pvp.reinforced(content))
     if monster_id:
         factor = soldier_factor(row)
     else:
         factor = moral_rules.enemy_factor(enemy)
-    moral = ct.morale_ratio(units, factor, fm.FORMULA == 'pvp')
+    moral = ct.morale_ratio(units, factor, False)
     return (units, ours, theirs, moral)
 
 def burst_coefficient(unit, row, level):
