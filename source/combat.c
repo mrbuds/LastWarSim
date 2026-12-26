@@ -166,11 +166,22 @@ static Buff *find(Slot *s, Key k) {
     return NULL;
 }
 static Key key(double a, double b, double c) { Key k = {a, b, c}; return k; }
+static double *line(Fight *f) {                         /* une ligne du journal du combat ; NULL s'il n'est pas demandé ou s'il est plein */
+    f->nlog++;
+    return f->log && f->nlog <= f->rlog ? &f->log[(f->nlog - 1) * ROW] : NULL;
+}
+static void posed(Fight *f, int unit, const Buff *b, double end) {
+    for (int i = 0; f->log && i < b->n; i++) {
+        double *row = line(f);
+        if (row) { row[0] = 4; row[1] = f->clock; row[2] = unit; row[3] = b->key.a; row[4] = b->key.b; row[5] = b->stat[i]; row[6] = b->value[i]; row[7] = end; row[8] = b->key.c; }
+    }
+}
 static void put(Fight *f, int unit, Key k, int n, const int *stat, const double *val, double scale, double end, int dies) {
     Slot *s = &f->slot[unit]; Buff *b = find(s, k);
     if (!b) { if (s->count >= MAXBUFF) { f->bad = 4; return; } b = &s->at[s->count++]; b->key = k; }
     b->end = end; b->dies = dies; b->n = n; s->fresh = 0;
     for (int i = 0; i < n; i++) { b->stat[i] = stat[i]; b->value[i] = val[i] * scale; }
+    posed(f, unit, b, end);
 }
 static void drop(Slot *s, Buff *b) { int i = (int)(b - s->at); memmove(b, b + 1, (s->count - i - 1) * sizeof(Buff)); s->count--; s->fresh = 0; }
 static const double *totals(Fight *f, int unit, double now) {
@@ -385,10 +396,6 @@ static void mark(Fight *f, int caster, int target, Mark *m) {
     *layers = least(*layers + 1.0, m->cap);
     put(f, target, key(m->id, caster, -1), m->n, m->stat, m->value, *layers, FOREVER, m->dies);
 }
-static double *line(Fight *f) {                         /* une ligne du journal des coups ; NULL s'il n'est pas demandé ou s'il est plein */
-    f->nlog++;
-    return f->log && f->nlog <= f->rlog ? &f->log[(f->nlog - 1) * ROW] : NULL;
-}
 static void deliver(Fight *f, double when, Skill *s, int target, double coef, int magic, double lands, int n) {
     Event *e = push(f, lands, s->caster, target, HIT);
     e->when = when; e->skill = (int)(s - f->skill); e->coef = coef; e->magic = magic; e->n = n;
@@ -525,7 +532,7 @@ static void pose(Fight *f, Made *m, int at) {
         Slot *s = &f->slot[unit];
         for (int i = 0; i < *count; i++) { Buff *b = find(s, key(m->id, m->who, keys[i])); if (b && b->end > f->clock) keep[k++] = keys[i]; }
         int from = k > m->cap - 1 ? k - (m->cap - 1) : 0;
-        for (int i = 0; i < from; i++) { Buff *b = find(s, key(m->id, m->who, keep[i])); if (b) drop(s, b); }
+        for (int i = 0; i < from; i++) { Buff *b = find(s, key(m->id, m->who, keep[i])); if (b) { posed(f, unit, b, 0); drop(s, b); } }
         *count = 0;
         for (int i = from; i < k; i++) keys[(*count)++] = keep[i];
         keys[(*count)++] = at;
@@ -779,7 +786,8 @@ static void land(Fight *f) {
     if (e.kind != TICK && f->dead[caster] && f->died[caster] <= clock - 1) return;
     if (e.kind == HIT) val = hit(f, &e);
     if (e.kind == TICK) { f->dot_hits[caster]++; f->dot_total[caster] += val; }
-    double soaked = val;
+    double soaked = val, *row = f->log && val ? line(f) : NULL;
+    if (row) { row[0] = 3; row[1] = clock; row[2] = caster; row[3] = e.kind == HIT ? f->skill[e.skill].id : e.kind == TICK ? 0 : -1; row[4] = target; row[5] = val; row[6] = e.kind == HIT && e.n < 0; }
     if (f->nsoak[target]) {
         int m = f->nsoak[target], order[256];
         for (int k = 0; k < m; k++) { int i = k; while (i && f->soak[target][order[i - 1]].end > f->soak[target][k].end) { order[i] = order[i - 1]; i--; } order[i] = k; }
@@ -795,7 +803,7 @@ static void land(Fight *f) {
     f->dealt[caster] += val - most(-f->hp[target], 0.0);
     if (f->hp[target] <= 0) {
         f->dead[target] = 1; f->died[target] = clock; f->ndead++;
-        for (int u = 1; u < SLOTS; u++) for (int k = 0; k < f->slot[u].count;) { Buff *b = &f->slot[u].at[k]; if (b->dies && b->key.b == target) drop(&f->slot[u], b); else k++; }
+        for (int u = 1; u < SLOTS; u++) for (int k = 0; k < f->slot[u].count;) { Buff *b = &f->slot[u].at[k]; if (b->dies && b->key.b == target) { posed(f, u, b, 0); drop(&f->slot[u], b); } else k++; }
         return;
     }
     if (e.kind != TICK && f->camp[mine(target)].nwindow && f->here[caster] && f->normal[target] >= 0 && mine(target) != mine(caster) && (f->both || f->awake || !lord(caster)) && !(f->both && e.kind == HIT && e.n < 0)) counter(f, target, caster);
@@ -1018,7 +1026,8 @@ static void load(Fight *f) {
 /* Rend 0 et remplit `out` : durée, puis pour chaque emplacement 1 à 14 : PV, dégâts faits, dégâts reçus, instant de mort (-1 : debout) ; lignes du journal (même s'il était trop court) ;
  * brûlures de chaque emplacement 0 à 14 (tics, dégâts) ; puis (coups, dégâts) de chaque compétence, dans l'ordre reçu.
  * `log` (facultatif) : ROW nombres par ligne, `lines` lignes au plus. Genre 0, un tir : départ, lanceur, compétence, cible ; genre 1 (monstre) ou 2, un coup arrivé : les mêmes, valeur, valeur sans
- * critique, chance de critique. Autre valeur rendue : combat non pris en charge, à jouer en Python. */
+ * critique, chance de critique ; genre 3, ce qui touche : arrivée, lanceur, compétence (0 brûlure, -1 éclat ou drone), cible, dégâts avant boucliers, riposte ; genre 4, un effet : instant, unité, effet,
+ * lanceur, statistique, valeur, fin (0 : retiré), couche. Autre valeur rendue : combat refusé. */
 EXPORT int combat(const double *in, int count, double *out, int size, double *log, int lines) {
     Fight *f = calloc(1, sizeof(Fight)); int bad;
     if (!f) return 2;
