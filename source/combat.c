@@ -54,7 +54,7 @@ typedef struct { double amount, end, id; int who; } Soak;
 typedef struct { double when, lasts, speed, delay; int giver, n, holder[8]; } Opening;
 typedef struct { double from, until; int n, holder[8]; } Window;
 typedef struct { double next, period; int leader, count, arm; } Assault;
-typedef struct { int owner, count, computed; double attack, value[SLOTS], id, amount, lasts; int stat, dies; } Volley;
+typedef struct { int owner, count, computed, aimed, aim[MAXTARGETS]; double attack, value[SLOTS], id, amount, lasts; int stat, dies; } Volley;
 typedef struct { double end[64]; int64_t serial[64]; int n; } Charges;
 typedef struct {
     int slots[6], present, lord, layer_cap, leader, follower, counters, dom, layered, nopen, open, nwindow, planes;
@@ -87,7 +87,7 @@ typedef struct {
     Skill *skill; Cast *queue; Made *mades; Grant *grants; Assault *assaults; Volley *volleys; double *surges; Cast *due; Mark *marks; Apply *applies; Layer *taunts[SLOTS]; Mark *taunt_marks[SLOTS];
     double *stacks; int *layers, *nlayer; double *mark_layers; Charges *charges; int *turns; int *counters;
     Event *heap; int nheap, room; int64_t serial;
-    double clock, wake, next_volley;
+    double clock, wake, next_volley, drone_flight; int in_flight;
     int dead[SLOTS], ndead; double died[SLOTS], dealt[SLOTS], taken[SLOTS];
     Soak *soak[SLOTS]; int nsoak[SLOTS], rsoak[SLOTS];
     double since[SLOTS], stunned[SLOTS], silenced[SLOTS], disturbed[SLOTS], guard[SLOTS][8]; int nguard[SLOTS];
@@ -547,6 +547,7 @@ static int due_first(Fight *f) {
     }
     return best;
 }
+static double drone_next(Fight *f) { return f->in_flight ? f->next_volley : f->next_volley - f->drone_flight; }
 static double drone_shot(Fight *f, Volley *v, int spot, double now) {
     if (v->computed == 2) {                             /* formule.player_drone */
         Pve *t = &f->pve[spot]; const double *b = totals(f, spot, now); double attack = v->attack, defence = t->def * (1 + b[DEF_UP] - b[DEF_DOWN]);
@@ -611,7 +612,18 @@ static void scheduled(Fight *f) {
             }
         }
     }
-    while (f->nvolley && f->next_volley <= clock) {
+    while (f->nvolley && drone_next(f) <= clock) {          /* le drone vise, puis touche `drone_flight` plus tard ceux qui sont encore debout */
+        for (int v = 0; v < f->nvolley && f->in_flight; v++) {
+            Volley *z = &f->volleys[v];
+            for (int k = 0; k < z->aimed; k++) {
+                int spot = z->aim[k];
+                if (f->dead[spot]) continue;
+                double amount = z->computed ? drone_shot(f, z, spot, clock) * f->factor[z->owner == 11] : z->value[spot];
+                if (amount) { Event *e = push(f, clock, z->owner, spot, VALUE); e->value = amount; rise(f); }
+                put(f, spot, key(z->id, z->owner, -1), 1, &z->stat, &z->amount, 1.0, f->next_volley + z->lasts, z->dies);
+            }
+        }
+        if (f->in_flight) { f->in_flight = 0; f->next_volley += f->drone_period; continue; }
         for (int v = 0; v < f->nvolley; v++) {
             Volley *z = &f->volleys[v]; int up[8], n = alive(f, z->owner != 11, up), fr[8], nf = 0, re[8], nr = 0, order[MAXTARGETS], c = 0;
             for (int k = 0; k < n; k++) if (up[k] == 13 && !f->both && !(z->owner == 12 && f->awake)) continue; else if (front(up[k])) fr[nf++] = up[k]; else re[nr++] = up[k];
@@ -619,14 +631,9 @@ static void scheduled(Fight *f) {
             if (f->dice) for (int i = nr - 1; i > 0; i--) { int j = below(f, i + 1), t = re[i]; re[i] = re[j]; re[j] = t; }
             if (z->owner == 12 && f->awake) c = mixed(f, fr, nf, 12, (int)floor(f->next_volley / f->drone_period), order); else for (int k = 0; k < nf; k++) order[c++] = fr[k];
             for (int k = 0; k < nr; k++) order[c++] = re[(turn + k) % nr];
-            for (int k = 0; k < c && k < z->count; k++) {
-                int spot = order[k];
-                double amount = z->computed ? drone_shot(f, z, spot, clock) * f->factor[z->owner == 11] : z->value[spot];
-                if (amount) { Event *e = push(f, clock, z->owner, spot, VALUE); e->value = amount; rise(f); }
-                put(f, spot, key(z->id, z->owner, -1), 1, &z->stat, &z->amount, 1.0, f->next_volley + z->lasts, z->dies);
-            }
+            z->aimed = 0; for (int k = 0; k < c && k < z->count; k++) z->aim[z->aimed++] = order[k];
         }
-        f->next_volley += f->drone_period;
+        f->in_flight = 1;
     }
     for (; f->grant < f->ngrant && f->grants[f->grant].when + SAME <= clock; f->grant++) {
         Grant *g = &f->grants[f->grant];
@@ -649,7 +656,7 @@ static double next_scheduled(Fight *f) {
     for (int k = 0; k < f->ndue; k++) t = least(t, f->due[k].when);
     if (f->made < f->nmade) t = least(t, f->mades[f->made].lands);
     for (int k = 0; k < 2; k++) if (f->camp[k].open < f->camp[k].nopen) t = least(t, f->camp[k].opening[f->camp[k].open].when + SAME);
-    if (f->nvolley) t = least(t, f->next_volley);
+    if (f->nvolley) t = least(t, drone_next(f));
     if (f->grant < f->ngrant) t = least(t, f->grants[f->grant].when + SAME);
     return t;
 }
@@ -1006,7 +1013,7 @@ static void load(Fight *f) {
     f->nsurge = taille(f, 50); f->surges = grab(f, f->nsurge * 2, sizeof(double)); for (int k = 0; k < 2 * f->nsurge; k++) f->surges[k] = lire(f);
     f->nassault = taille(f, 12); f->assaults = grab(f, f->nassault, sizeof(Assault));
     for (int k = 0; k < f->nassault; k++) { Assault *a = &f->assaults[k]; a->next = lire(f); a->period = lire(f); a->leader = entier(f); a->arm = entier(f); }
-    f->next_volley = lire(f); f->nvolley = taille(f, 8); f->volleys = grab(f, f->nvolley, sizeof(Volley));
+    f->next_volley = lire(f); f->drone_flight = lire(f); f->nvolley = taille(f, 8); f->volleys = grab(f, f->nvolley, sizeof(Volley));
     for (int k = 0; k < f->nvolley; k++) {
         Volley *v = &f->volleys[k]; v->owner = entier(f); v->count = entier(f); v->id = lire(f); v->stat = entier(f); v->amount = lire(f); v->lasts = lire(f); v->dies = entier(f); v->computed = entier(f);
         if (v->computed) { v->attack = lire(f); v->value[0] = lire(f); } else for (int i = 1; i < SLOTS; i++) v->value[i] = lire(f);
@@ -1035,7 +1042,7 @@ EXPORT int combat(const double *in, int count, double *out, int size, double *lo
     if (!f->heap) f->bad = 2; else load(f);
     while (!f->bad && (f->ncast || f->nheap)) {
         int next = first_cast(f); double when = next >= 0 ? f->queue[next].when : INFINITY, lands = f->nheap ? f->heap[0].lands : INFINITY;
-        f->clock = least(least(when, lands), f->nvolley ? f->next_volley : INFINITY);
+        f->clock = least(least(when, lands), f->nvolley ? drone_next(f) : INFINITY);
         if (f->clock >= f->wake) { scheduled(f); f->wake = next_scheduled(f); }
         if (f->clock > f->limit || f->clock == INFINITY) break;
         if (f->nheap && f->heap[0].lands <= f->clock) { int fallen = f->ndead; land(f); if (f->ndead > fallen && wiped(f)) break; }
