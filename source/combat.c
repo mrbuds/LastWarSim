@@ -1,4 +1,6 @@
-/* LastWarSim: battle engine. It plays one prepared battle, against a monster or between players.
+/* SPDX-License-Identifier: MIT. Copyright (c) 2026 mrbuds (see LICENSE)
+ *
+ * LastWarSim: battle engine. It plays one prepared battle, against a monster or between players.
  *
  * Input: a list of doubles, read in order by `lire`; the Python code in engine.zip (natif) prepares it. Output: HP, damage dealt and taken, time of death of each slot, duration, damage by skill and, on request, every hit.
  * Build: zig cc -target wasm32-wasi -O2 -std=gnu99 -ffp-contract=off -mexec-model=reactor -s -Wl,--export=combat,--export=malloc,--export=free,--strip-all -o combat.wasm combat.c

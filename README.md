@@ -14,6 +14,12 @@ Simulateur de combats PvE pour Last War: Survival, qui tourne entièrement dans 
 - `engine.zip` : le code Python qui prépare chaque combat, et les données. / The Python code that prepares each battle, and the data.
 - `index.html`, `worker.js`, `native.js` : la page et la recherche d'équipes. / The page and the team search.
 
+## Licence / License
+
+Le site et le moteur de combat sont sous [licence MIT](LICENSE). Elle ne couvre pas les images, les noms et les données du jeu, ni les bibliothèques ci-dessous, qui gardent leur propre licence.
+
+*The site and the battle engine are under the [MIT License](LICENSE). It doesn't cover the game's images, names and data, nor the libraries below, which keep their own licenses.*
+
 ## Crédits / Credits
 
 - [Pyodide](https://pyodide.org) (MPL-2.0), dans `pyodide/`, sans modification / unmodified.
