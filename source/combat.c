@@ -11,7 +11,7 @@
 #include <string.h>
 #include <stdint.h>
 
-#define FORMAT 2
+#define FORMAT 3
 #define SLOTS 15
 #define STATS 64
 #define MAXBUFF 400
@@ -50,8 +50,8 @@ typedef struct {
 } Skill;
 typedef struct { double when, coef, period; int skill, magic; } Cast;
 typedef struct { double lands, when, coef, value; int64_t serial; int caster, target, kind, skill, magic, n; } Event;
-typedef struct { double lands, sent, end, id; int who, cap, debuff, dies, layers, strongest, n, stat[MAXPAIRS], ntargets, target[8]; double value[MAXPAIRS]; } Made;
-typedef struct { double when, amount, end; int who, bare, n, target[8]; } Grant;
+typedef struct { double lands, sent, end, id; int who, cap, debuff, dies, layers, strongest, n, stat[MAXPAIRS], ntargets, target[8], flies; double value[MAXPAIRS], away[8]; } Made;
+typedef struct { double when, amount, end; int who, bare, n, target[8], flies; double away[8]; } Grant;
 typedef struct { double amount, end, id; int who; } Soak;
 typedef struct { double when, lasts, speed, delay; int giver, n, holder[8]; } Opening;
 typedef struct { double from, until; int n, holder[8]; } Window;
@@ -549,6 +549,13 @@ static int due_first(Fight *f) {
     }
     return best;
 }
+/* puce qui vole : le temps vers une unité debout au hasard (`flies` 2 : le drone compte, sans délai) ; sans tirage, la moyenne */
+static double chip_flight(Fight *f, const int *to, int n, const double *away, int flies) {
+    double seen[9], sum = 0; int k = 0;
+    for (int i = 0; i < n; i++) if (!f->dead[to[i]]) { seen[k++] = away[i]; sum += away[i]; }
+    if (flies == 2) seen[k++] = 0;
+    return !k ? 0 : f->dice ? seen[below(f, k)] : sum / k;
+}
 static double drone_next(Fight *f) { return f->in_flight ? f->next_volley : f->next_volley - f->drone_flight; }
 static double drone_shot(Fight *f, Volley *v, int spot, double now) {
     if (v->computed == 2) {                             /* formule.player_drone */
@@ -586,9 +593,17 @@ static void scheduled(Fight *f) {
         d->when = when + d->period;
         if (!f->dead[s->caster] && !blocks(f, s->caster, 0, when)) on_cast(f, s, when);
     }
-    for (; f->made < f->nmade && f->mades[f->made].lands <= clock; f->made++) {
+    while (f->made < f->nmade && f->mades[f->made].lands <= clock) {
         Made *m = &f->mades[f->made];
+        if (m->flies) {                                     /* lancée : remise à sa place, à l'heure de son arrivée */
+            Made sent = *m; int k = f->made; double away = chip_flight(f, m->target, m->ntargets, m->away, m->flies);
+            sent.flies = 0; sent.lands += away; sent.end += away;
+            for (; k + 1 < f->nmade && f->mades[k + 1].lands < sent.lands; k++) f->mades[k] = f->mades[k + 1];
+            f->mades[k] = sent;
+            continue;
+        }
         if (!f->dead[m->who] && !stunned(f, m->who, m->sent)) pose(f, m, f->made);
+        f->made++;
     }
     for (int side = 1; side >= 0; side--) {
         Camp *c = &f->camp[side];
@@ -639,6 +654,14 @@ static void scheduled(Fight *f) {
     }
     for (; f->grant < f->ngrant && f->grants[f->grant].when + SAME <= clock; f->grant++) {
         Grant *g = &f->grants[f->grant];
+        if (g->flies) {
+            Grant sent = *g; int k = f->grant; double away = chip_flight(f, g->target, g->n, g->away, g->flies);
+            sent.flies = 0; sent.when += away; sent.end += away;
+            for (; k + 1 < f->ngrant && f->grants[k + 1].when < sent.when; k++) f->grants[k] = f->grants[k + 1];
+            f->grants[k] = sent;
+            f->grant--;
+            continue;
+        }
         if (f->dead[g->who] || stunned(f, g->who, g->when)) continue;
         for (int k = 0; k < g->n; k++) {
             int u = g->target[k], bare = 1;
@@ -1023,10 +1046,13 @@ static void load(Fight *f) {
     f->nmade = taille(f, 20000); f->mades = grab(f, f->nmade, sizeof(Made));
     for (int k = 0; k < f->nmade; k++) {
         Made *m = &f->mades[k]; m->lands = lire(f); m->sent = lire(f); m->end = lire(f); m->id = lire(f); m->who = entier(f); m->cap = entier(f); m->debuff = entier(f); m->dies = entier(f); m->layers = entier(f);
-        m->strongest = entier(f); m->n = pairs(f, m->stat, m->value); m->ntargets = places(f, m->target); if (m->cap > 32) f->bad = 10;
+        m->strongest = entier(f); m->n = pairs(f, m->stat, m->value); m->ntargets = places(f, m->target);
+        if ((m->flies = entier(f))) for (int t = 0; t < m->ntargets; t++) m->away[t] = lire(f);
+        if (m->cap > 32) f->bad = 10;
     }
     f->ngrant = taille(f, 20000); f->grants = grab(f, f->ngrant, sizeof(Grant));
-    for (int k = 0; k < f->ngrant; k++) { Grant *g = &f->grants[k]; g->when = lire(f); g->amount = lire(f); g->end = lire(f); g->who = entier(f); g->bare = entier(f); g->n = places(f, g->target); }
+    for (int k = 0; k < f->ngrant; k++) { Grant *g = &f->grants[k]; g->when = lire(f); g->amount = lire(f); g->end = lire(f); g->who = entier(f); g->bare = entier(f); g->n = places(f, g->target);
+        if ((g->flies = entier(f))) for (int t = 0; t < g->n; t++) g->away[t] = lire(f); }
     f->dice = entier(f);
     if (f->dice) { f->mti = entier(f); for (int k = 0; k < 624; k++) f->mt[k] = (uint32_t)lire(f); }
     if (f->left) f->bad = 12;

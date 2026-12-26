@@ -1,27 +1,24 @@
 # LastWarSim
 
-Simulateur de combats PvE pour Last War: Survival, qui tourne entièrement dans votre navigateur : https://mrbuds.github.io/LastWarSim/
+Battle simulator for Last War: Survival, running entirely in your browser: https://mrbuds.github.io/LastWarSim/
 
-- Vos rapports de combat (dossier `MailContents` du jeu sur PC) sont lus sur votre appareil. Ils ne sont jamais envoyés. Les visites sont comptées anonymement et sans cookies par [GoatCounter](https://www.goatcounter.com).
-- La page propose les meilleures équipes contre les trois Code Boss, le Grand Ver des Sables, le Boss Cristal, les ennemis de la saison 5, le Marcheur du Destin et les boss de l’Invasion de Zombies.
-- Elle n'agit jamais sur le jeu.
+- Your battle reports (the game's `MailContents` folder on PC) are read on your device and never sent. Visits are counted anonymously and without cookies by [GoatCounter](https://www.goatcounter.com).
+- The page suggests the best teams against the three Code Bosses, the Giant Sandworm, the Crystal Boss, the Season 5 enemies, the Doom Walker and the Zombie Invasion bosses.
+- It never acts on the game.
 
-*PvE battle simulator for Last War: Survival, running entirely in your browser. Your battle reports are read on your device and never sent. Visits are counted anonymously and without cookies by GoatCounter. The page never acts on the game.*
+## Source code
 
-## Code source / Source code
+- `source/combat.c`: the engine that plays the battles, compiled to WebAssembly (`combat.wasm`, in `engine.zip`). The build command is at the top of the file.
+- `source/*.py` and `source/lastwarsim/`: the Python code that prepares each battle. It is identical to the one in `engine.zip`, published without its comments.
+- `engine.zip`: what the page loads, that is the compiled engine, this Python code and the data.
+- `index.html`, `worker.js`, `native.js`: the page and the team search.
 
-- `source/combat.c` : le moteur qui joue les combats, compilé en WebAssembly (`combat.wasm`, dans `engine.zip`). La commande de compilation est en tête du fichier. / The engine that plays the battles, compiled to WebAssembly; the build command is at the top of the file.
-- `engine.zip` : le code Python qui prépare chaque combat, et les données. / The Python code that prepares each battle, and the data.
-- `index.html`, `worker.js`, `native.js` : la page et la recherche d'équipes. / The page and the team search.
+## License
 
-## Licence / License
+The site and the battle engine are under the [MIT License](LICENSE). It doesn't cover the game's images, names and data, nor the libraries below, which keep their own licenses.
 
-Le site et le moteur de combat sont sous [licence MIT](LICENSE). Elle ne couvre pas les images, les noms et les données du jeu, ni les bibliothèques ci-dessous, qui gardent leur propre licence.
+## Credits
 
-*The site and the battle engine are under the [MIT License](LICENSE). It doesn't cover the game's images, names and data, nor the libraries below, which keep their own licenses.*
-
-## Crédits / Credits
-
-- [Pyodide](https://pyodide.org) (MPL-2.0), dans `pyodide/`, sans modification / unmodified.
-- [wasi-libc](https://github.com/WebAssembly/wasi-libc) (MIT), dans le moteur de combat compilé / in the compiled battle engine.
-- Projet de joueur, sans lien avec l'éditeur du jeu. Les images et les noms du jeu appartiennent à leurs propriétaires. / Fan project, not affiliated with the game's publisher. Game images and names belong to their owners.
+- [Pyodide](https://pyodide.org) (MPL-2.0), in `pyodide/`, unmodified.
+- [wasi-libc](https://github.com/WebAssembly/wasi-libc) (MIT), in the compiled battle engine.
+- Fan project, not affiliated with FunFly. Game images and names belong to their owners.
