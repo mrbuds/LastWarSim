@@ -4,15 +4,21 @@
  *
  * Input: a list of doubles, read in order by `lire`; the Python code in engine.zip (natif) prepares it. Output: HP, damage dealt and taken, time of death of each slot, duration, damage by skill and, on request, every hit.
  * Build: zig cc -target wasm32-wasi -O2 -std=gnu99 -ffp-contract=off -mexec-model=reactor -s -Wl,--export=combat,--export=malloc,--export=free,--strip-all -o combat.wasm combat.c
- * No fast math and no contraction: results must not depend on the compiler. Comments below are in French. */
+ * No fast math and no contraction: results must not depend on the compiler. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 
+/* Where the rules come from: comments marked "Wiki:" name a page and a section of the combat wiki, https://github.com/mrbuds/lw_wiki/blob/main/
+ * for example Formulas.md#4-base-hit. Every page and section named here exists there.
+ *
+ * Slots: 1-5 our heroes, 6-10 enemy heroes, 11 our drone, 12 the enemy drone, 13 our Overlord, 14 the enemy Overlord. Times are in ms.
+ * Without dice, every random choice is replaced by its average or by taking turns, so that two runs give the same battle. */
+
 #define FORMAT 6
-#define SUMMON_FALL 1000.0                              /* MESURE (10 chutes sur 10) : de la chute de Carlie à l'arrivée de Pebble */
+#define SUMMON_FALL 1000.0                              /* ms from Carlie's fall to Pebble's arrival, when no second Tactics was cast before. Wiki: Heroes.md#carlie */
 #define SLOTS 15
 #define STATS 64
 #define MAXBUFF 400
@@ -33,12 +39,12 @@ enum { ATT_UP, ATT_DOWN, DMG, DMG1, DMG2, LESS, LESS1, LESS2, DEF_UP, DEF_DOWN, 
        NORMALS, COUNTERS, AUTO, FURY, FAST_N, FAST_T, ATT_BASE, CUT3, CUT6 };
 enum { HIT, VALUE, TICK, DEPARTURE, RESET, ECHO, GIFT, CALL, AURA };
 enum { SILENCE, SHIELD, GUARD };
-enum { PVP, SEASON, CODEBOSS };                        /* formule.FORMULA */
+enum { PVP, SEASON, CODEBOSS };                        /* damage formula: between players, against a monster, against a Code Boss */
 
-typedef struct { double a, b, c; } Key;                 /* clé d'un effet : (buff, lanceur, couche) */
+typedef struct { double a, b, c; } Key;                 /* what identifies an effect: (buff, caster, stack) */
 typedef struct { Key key; double end; int dies, n, stat[MAXPAIRS]; double value[MAXPAIRS]; } Buff;
 typedef struct { int count, fresh; double from, until, sum[STATS]; Buff *at; } Slot;
-typedef struct { double id, value, lasts; int stat, cap, debuff, dies, stack; } Layer;      /* buff posé couche par couche */
+typedef struct { double id, value, lasts; int stat, cap, debuff, dies, stack; } Layer;      /* effect applied one stack at a time */
 typedef struct { double id; int dies, n, stat[MAXPAIRS]; double value[MAXPAIRS], cap; int layers; } Mark;
 typedef struct { double id, lasts, part, block, speed; int kind, wide, front, other, ours, cap, turn; } Apply;
 typedef struct { int skill, magic, worn; double coef; } Follow;
@@ -57,7 +63,7 @@ typedef struct { double amount, end, id; int who; } Soak;
 typedef struct { double when, lasts, speed, delay; int giver, n, holder[8]; } Opening;
 typedef struct { double from, until; int n, holder[8]; } Window;
 typedef struct { double next, period; int leader, count, arm; } Assault;
-typedef struct { int who, tactic, skill, magic, stat, debuff, dies, done; double coef, less, id, value, away[SLOTS], frozen[STATS]; } Summon;      /* Pebble de Carlie */
+typedef struct { int who, tactic, skill, magic, stat, debuff, dies, done; double coef, less, id, value, away[SLOTS], frozen[STATS]; } Summon;      /* Carlie's Pebble */
 typedef struct { int owner, count, computed, aimed, aim[MAXTARGETS]; double attack, value[SLOTS], id, amount, lasts; int stat, dies; } Volley;
 typedef struct { double end[64]; int64_t serial[64]; int n; } Charges;
 typedef struct {
@@ -65,19 +71,23 @@ typedef struct {
     double follow_from, follow_until, ratio, counter_gap, pool, last, need, rest, burst, hunted_at, crits, layer_gain, layer_max; int hunted_by, hunt, hits, hunt_turn;
     Opening *opening; Window *window;
 } Camp;
+/* One unit's fixed stats between players, for physical [0] and energy [1] damage. Wiki: Formulas.md#1-attack, Formulas.md#2-defense
+ *   Attack or Defense = share x (scaled x (up + battle buffs) + flat): `share` = troops sent / capacity, `up` = 1 + lineup bonus, `flat` = exclusive weapon and Overlord.
+ *   Ours: bonus - less - less1 = damage bonuses (Formulas.md#5-damage-bonuses); softened, counter = m and g of Formulas.md#7-type-counter.
+ *   Theirs: cut, cut1 = reductions; more, more1 = increased damage taken; res, res1 = gear resistance; shield, by_type = the dividing "Damage Reduction" (Formulas.md#6-reductions); held = counter resistance. */
 typedef struct { double flat, scaled, up, share, unit, bonus, less, less1, softened, counter; int ok; } Ours;
 typedef struct { double flat, scaled, up, share, unit, cut, cut1, more, more1, res, res1, shield, by_type, held; int ok; } Theirs;
 
-typedef struct {                                        /* un camp contre un monstre : ce que lisent predicted_report, predicted_monster et codeboss/damage.hit ; tout en double, lu d'un bloc */
-    double att_ok, base, flat, form, bonus[2], less, less1[2], ignored, share, team, held, counter, param;           /* un de nos héros frappe */
-    double def, raw, cut, cut1[2], more, more1, by_type[4], res, res1[2], shield, boss[4];                           /* un monstre est frappé */
-    double m_ok, m_att, m_form, m_bonus, m_bonus1[2], m_less, m_less1[2];                                            /* un monstre frappe */
-    double v_ok, v_scaled, v_flat, v_form, v_up, v_share, v_cut, v_cut1[2], v_cut3, v_cut6, v_more, v_more1[2], v_res, v_res1[2], v_shield, v_type, v_held;      /* une de nos unités est frappée */
+typedef struct {                                        /* one unit in a fight against a monster; all doubles, read in one block */
+    double att_ok, base, flat, form, bonus[2], less, less1[2], ignored, share, team, held, counter, param;           /* one of our heroes hits */
+    double def, raw, cut, cut1[2], more, more1, by_type[4], res, res1[2], shield, boss[4];                           /* a monster is hit */
+    double m_ok, m_att, m_form, m_bonus, m_bonus1[2], m_less, m_less1[2];                                            /* a monster hits */
+    double v_ok, v_scaled, v_flat, v_form, v_up, v_share, v_cut, v_cut1[2], v_cut3, v_cut6, v_more, v_more1[2], v_res, v_res1[2], v_shield, v_type, v_held;      /* one of our units is hit */
 } Pve;
 
 typedef struct {
     const double *in; int left, bad;
-    int order[SLOTS], nunits, here[SLOTS], type[SLOTS];             /* type : 0 suzerain ou inconnu (voir known), 1 tank, 2 missile, 3 avion */
+    int order[SLOTS], nunits, here[SLOTS], type[SLOTS];             /* type: 0 Overlord or unknown (see `known`), 1 Tank, 2 Missile, 3 Aircraft */
     int known[SLOTS], layered[SLOTS], breaker[SLOTS], arm_skill[SLOTS], normal[SLOTS], normal_magic[SLOTS], vortex[SLOTS], owner500960[SLOTS];
     double base50007[SLOTS], hp[SLOTS], top[SLOTS], phase[SLOTS], base_attack[SLOTS], crit[SLOTS], critx[SLOTS], critres[SLOTS], critxres[SLOTS], normal_coef[SLOTS], vortex_value, arm_coef, arm_speed;
     Ours ours[SLOTS][2]; Theirs theirs[SLOTS][2]; Pve pve[SLOTS];
@@ -100,7 +110,7 @@ typedef struct {
     void *owned[4096]; int nowned;
 } Fight;
 
-/* ---- outils ---------------------------------------------------------------------------------------------------------------------------- */
+/* ---- tools --------------------------------------------------------------------------------------------------------------------------------------------------------- */
 static void *grab(Fight *f, size_t n, size_t size) {
     void *p = calloc(n ? n : 1, size);
     if (!p || f->nowned >= 4096) { free(p); f->bad = 2; return calloc(n ? n : 1, size); }
@@ -111,13 +121,14 @@ static double lire(Fight *f) { if (f->left <= 0) { f->bad = 1; return 0; } f->le
 static int entier(Fight *f) { return (int)lire(f); }
 static int taille(Fight *f, int max) { int n = entier(f); if (n < 0 || n > max) { f->bad = 3; return 0; } return n; }
 static int mine(int i) { return i <= 5 || i == 11 || i == 13; }
+/* Slots 1, 2 and the Overlord are the front row. Wiki: Combat-Timeline.md#positions */
 static int front(int i) { return i == 1 || i == 2 || i == 6 || i == 7 || i == 13 || i == 14; }
 static int lord(int i) { return i == 13 || i == 14; }
-static double least(double a, double b) { return b < a ? b : a; }           /* min et max de Python : le premier à égalité */
+static double least(double a, double b) { return b < a ? b : a; }           /* min and max, keeping the first one when equal */
 static double most(double a, double b) { return b > a ? b : a; }
 static int in(const int *list, int n, int x) { for (int k = 0; k < n; k++) if (list[k] == x) return 1; return 0; }
 
-typedef struct { double hi, lo; } Sum;                  /* sum() de Python depuis 3.12 : somme compensée */
+typedef struct { double hi, lo; } Sum;                  /* compensated sum, same as Python's sum() since 3.12 */
 static void add(Sum *s, double x) {
     double t = s->hi + x;
     if (fabs(s->hi) >= fabs(x)) s->lo += (s->hi - t) + x; else s->lo += (x - t) + s->hi;
@@ -125,7 +136,7 @@ static void add(Sum *s, double x) {
 }
 static double value(Sum s) { return s.lo && isfinite(s.lo) ? s.hi + s.lo : s.hi; }
 
-static double round6(double x) {                        /* round(x, 6), pour comparer seulement */
+static double round6(double x) {                        /* round(x, 6), only used to compare */
     double scaled = x * 1e6, near = nearbyint(scaled), off = fabs(scaled - near);
     if (fabs(scaled) < 1e14 && fabs(off - 0.5) > 1e-2) return near / 1e6;
     char text[400];
@@ -137,7 +148,7 @@ static double round6(double x) {                        /* round(x, 6), pour com
     return strtod(text, NULL);
 }
 
-/* ---- random.Random ----------------------------------------------------------------------------------------------------------------------- */
+/* ---- dice: the same numbers as Python's random.Random -------------------------------------------------------------------------------------------------------------- */
 static uint32_t bits32(Fight *f) {
     uint32_t y, *mt = f->mt;
     if (f->mti >= 624) {
@@ -158,19 +169,19 @@ static int below(Fight *f, int n) {
     do r = (int)(bits32(f) >> (32 - k)); while (r >= n);
     return r;
 }
-static void sample(Fight *f, const int *from, int n, int k, int *out) {            /* n <= 21 : la version « pool » de Python */
+static void sample(Fight *f, const int *from, int n, int k, int *out) {            /* n <= 21: Python's "pool" version */
     int pool[MAXTARGETS];
     memcpy(pool, from, n * sizeof(int));
     for (int i = 0; i < k; i++) { int j = below(f, n - i); out[i] = pool[j]; pool[j] = pool[n - i - 1]; }
 }
 
-/* ---- effets actifs (Buffs) ------------------------------------------------------------------------------------------------------------------ */
+/* ---- active effects ------------------------------------------------------------------------------------------------------------------------------------------------ */
 static Buff *find(Slot *s, Key k) {
     for (int i = 0; i < s->count; i++) if (s->at[i].key.a == k.a && s->at[i].key.b == k.b && s->at[i].key.c == k.c) return &s->at[i];
     return NULL;
 }
 static Key key(double a, double b, double c) { Key k = {a, b, c}; return k; }
-static double *line(Fight *f) {                         /* une ligne du journal du combat ; NULL s'il n'est pas demandé ou s'il est plein */
+static double *line(Fight *f) {                         /* one line of the battle log; NULL when it isn't asked for or is full */
     f->nlog++;
     return f->log && f->nlog <= f->rlog ? &f->log[(f->nlog - 1) * ROW] : NULL;
 }
@@ -180,6 +191,7 @@ static void posed(Fight *f, int unit, const Buff *b, double end) {
         if (row) { row[0] = 4; row[1] = f->clock; row[2] = unit; row[3] = b->key.a; row[4] = b->key.b; row[5] = b->stat[i]; row[6] = b->value[i]; row[7] = end; row[8] = b->key.c; }
     }
 }
+/* Casting the same buff again restarts it instead of adding up: it has the same key. Wiki: Heroes.md#rules-for-every-hero */
 static void put(Fight *f, int unit, Key k, int n, const int *stat, const double *val, double scale, double end, int dies) {
     Slot *s = &f->slot[unit]; Buff *b = find(s, k);
     if (!b) { if (s->count >= MAXBUFF) { f->bad = 4; return; } b = &s->at[s->count++]; b->key = k; }
@@ -188,6 +200,7 @@ static void put(Fight *f, int unit, Key k, int n, const int *stat, const double 
     posed(f, unit, b, end);
 }
 static void drop(Slot *s, Buff *b) { int i = (int)(b - s->at); memmove(b, b + 1, (s->count - i - 1) * sizeof(Buff)); s->count--; s->fresh = 0; }
+/* Sum of the effects active on a unit at `now`, kept until the next one starts or ends. */
 static const double *totals(Fight *f, int unit, double now) {
     Slot *s = &f->slot[unit];
     if (s->fresh && s->from <= now && now < s->until) return s->sum;
@@ -207,10 +220,12 @@ static void vortex(Fight *f, int hero) {
     put(f, hero, key(501740, hero, -1), 1, &f->vortex_stat, &f->vortex_value, f->vortex[hero], f->vortex[hero] ? FOREVER : 0, f->vortex_dies);
 }
 
-/* ---- états (Controls) ------------------------------------------------------------------------------------------------------------------------ */
+/* ---- stun, Overwhelm, Disruption ----------------------------------------------------------------------------------------------------------------------------------- */
+/* A stun blocks everything; Overwhelm (`silenced`) blocks auto attacks only. Wiki: Combat-Timeline.md#control-effects */
 static int blocks(Fight *f, int u, int normal, double now) { return (f->since[u] <= now && now < f->stunned[u]) || (normal && f->silenced[u] > now); }
 static int stunned(Fight *f, int u, double now) { return blocks(f, u, 0, now + SAME); }
 static void stun(Fight *f, int u, double now, double lasts) { if (f->stunned[u] <= now) f->since[u] = now; f->stunned[u] = now + lasts; }
+/* Disruption cancels the next stat buff received, then disappears. Wiki: Heroes.md#status-effects */
 static int cancels(Fight *f, int u, int debuff, double now) { if (f->disturbed[u] <= now || debuff) return 0; f->disturbed[u] = 0; return 1; }
 static int chance(Fight *f, Skill *s, double part) {
     if (f->dice) return uniform(f) < part;
@@ -220,7 +235,7 @@ static int chance(Fight *f, Skill *s, double part) {
 }
 static int one_of(Fight *f, const int *group, int n, int turn) { return f->dice ? group[below(f, n)] : group[turn % n]; }
 
-static int alive(Fight *f, int side, int *out) {        /* unités debout du camp (1 : le nôtre), dans l'ordre des emplacements */
+static int alive(Fight *f, int side, int *out) {        /* units still standing on this side (1: ours), in slot order */
     int n = 0;
     for (int k = 0; k < 6; k++) { int i = f->camp[side].slots[k]; if (f->here[i] && !f->dead[i]) out[n++] = i; }
     return n;
@@ -230,7 +245,7 @@ static int mixed(Fight *f, const int *group, int n, int caster, int turn, int *o
     int line[2][MAXTARGETS], m[2] = {0, 0}, all[MAXTARGETS], c = 0;
     for (int k = 0; k < n; k++) { int w = front(group[k]); line[w][m[w]++] = group[k]; }
     if (m[0] && m[1]) {
-        int a = 0, b = 0;                               /* clés croissantes dans chaque ligne ; à égalité l'arrière (False) d'abord */
+        int a = 0, b = 0;                               /* front and back row evenly mixed; the back row first when equal */
         while (a < m[0] || b < m[1]) {
             double ka = a < m[0] ? (a + 0.5) / m[0] : INFINITY, kb = b < m[1] ? (b + 0.5) / m[1] : INFINITY;
             all[c++] = ka <= kb ? line[0][a++] : line[1][b++];
@@ -240,13 +255,16 @@ static int mixed(Fight *f, const int *group, int n, int caster, int turn, int *o
     for (int k = 0; k < n; k++) out[k] = all[(start + k) % n];
     return n;
 }
+/* Flight time = distance / (1.25 x speed). Wiki: Formulas.md#14-cooldowns-and-flight-time */
 static double flight(Fight *f, int a, int b, double speed) { return 1000.0 * f->between[a][b] / (1.25 * speed); }
+/* Auto attacks take the closest enemy; ties go to the lowest slot, except for slot 2, which takes the outside one. Wiki: Combat-Timeline.md#positions */
 static int nearest(Fight *f, int caster, const int *foes, int n) {
     double close = INFINITY; int best = 0;
     for (int k = 0; k < n; k++) if (f->aim[caster][foes[k]] < close) close = f->aim[caster][foes[k]];
     for (int k = 0; k < n; k++) if (f->aim[caster][foes[k]] - close < 0.01 && (!best || ((caster == 2 || caster == 7) ? foes[k] > best : foes[k] < best))) best = foes[k];
     return best;
 }
+/* A group skill lands on everyone at once, timed on one random target. Wiki: Combat-Timeline.md#flight-time */
 static double arrival(Fight *f, double speed, double delay, int caster, const int *to, int n) {
     if (!speed) return delay;
     if (f->dice) return flight(f, caster, to[below(f, n)], speed);
@@ -255,8 +273,10 @@ static double arrival(Fight *f, double speed, double delay, int caster, const in
     return value(s) / n;
 }
 
-/* ---- formule d'un coup (pvp.terms) ------------------------------------------------------------------------------------------------------------ */
-static const int BEATEN_BY[4] = {0, 3, 1, 2};           /* COUNTERED_BY : tank par avion, missile par tank, avion par missile */
+/* ---- damage of one hit --------------------------------------------------------------------------------------------------------------------------------------------- */
+static const int BEATEN_BY[4] = {0, 3, 1, 2};           /* Tank is countered by Aircraft, Missile by Tank, Aircraft by Missile. Wiki: Types-and-Lineup.md#counters */
+/* The parts of a hit between players: Attack, Defense, and `rest` = B x T x C, damage bonuses, reductions (0.25 at least) and type counter.
+ * The Overlord loses its x1.75 against players. Wiki: Formulas.md#5-damage-bonuses, Formulas.md#6-reductions, Formulas.md#7-type-counter, PvP.md#what-changes-in-pvp */
 static int terms(Fight *f, int caster, int target, int magic, double now, double *attack, double *defence, double *rest) {
     int m = f->type[caster], v = f->type[target];
     if (!f->known[caster] || !f->known[target]) return 0;
@@ -278,8 +298,10 @@ static int terms(Fight *f, int caster, int target, int magic, double now, double
     *rest = out;
     return 1;
 }
+/* A² / (A + 2.5 D) x coefficient x the rest. Wiki: Formulas.md#4-base-hit, Damage-Formula.md#attack-against-defense */
 static double formula(double attack, double defence, double coef, double rest) { return attack * attack / (attack + K1 * defence) * coef * rest; }
-/* formule.predicted_report : un de nos héros sur un monstre */
+/* One of our heroes on a monster: the same hit, with the monster's simpler Defense and its own resistances.
+ * Wiki: Formulas.md#4-base-hit, Formulas.md#2-defense (monster) */
 static double report(Fight *f, int caster, int target, double coef, int one, double part, double now) {
     Pve *o = &f->pve[caster], *t = &f->pve[target]; int m = f->type[caster], v = f->type[target];
     if (!o->att_ok) return 0.0;
@@ -294,7 +316,8 @@ static double report(Fight *f, int caster, int target, double coef, int one, dou
     if (m && v) { if (BEATEN_BY[m] == v) out *= 0.8 + o->held; else if (BEATEN_BY[v] == m) out *= 1.0 + o->counter; }
     return out;
 }
-/* formule.predicted_monster : un monstre (ou son drone, `with` = son Attaque) sur une de nos unités */
+/* A monster (or its drone, `with` = its Attack) on one of our units. Reductions "from monsters" (v_cut3, v_cut6) only count here.
+ * Wiki: Formulas.md#4-base-hit, Formulas.md#6-reductions */
 static double monster(Fight *f, int caster, int target, double with, double coef, int one, double part, double now) {
     static const Pve nobody;
     const Pve *o = with ? &nobody : &f->pve[caster], *t = &f->pve[target]; int m = with ? 0 : f->type[caster], v = f->type[target];
@@ -310,7 +333,7 @@ static double monster(Fight *f, int caster, int target, double with, double coef
     if (m && BEATEN_BY[m] == v) out *= 0.8 - t->v_held;
     return out;
 }
-/* codeboss/damage.hit : un de nos héros sur une pièce d'un Code Boss */
+/* One of our heroes on a part of a Code Boss. `power` is morale. Wiki: Formulas.md#17-special-modes, Code-Boss.md#the-basics */
 static double codeboss(Fight *f, int caster, int target, double coef, int one, double part, double now) {
     Pve *o = &f->pve[caster], *t = &f->pve[target]; int m = f->type[caster];
     if (!o->att_ok) return 0.0;
@@ -322,27 +345,27 @@ static double codeboss(Fight *f, int caster, int target, double coef, int one, d
     if (m && BEATEN_BY[f->boss_type] == m) out *= 1.0 + o->counter;
     return out;
 }
-/* formule.predicted : la valeur d'un coup sans critique ; `part` : part de l'Attaque (ATTACK_SHARE) */
+/* A hit before morale, season resistance and critical; `part`: share of the Attack that is used. Wiki: Formulas.md#4-base-hit */
 static double strike(Fight *f, int caster, int target, double coef, int magic, double part, double now) {
     double attack, defence, rest;
     if (f->rules == PVP) return terms(f, caster, target, magic, now, &attack, &defence, &rest) ? formula(attack * part, defence, coef, rest) : 0.0;
     if (!mine(caster)) return monster(f, caster, target, 0.0, coef, magic ? 1 : 0, part, now);
     return f->rules == SEASON ? report(f, caster, target, coef, magic ? 1 : 0, part, now) : codeboss(f, caster, target, coef, magic ? 1 : 0, part, now);
 }
-static double burn(Fight *f, Skill *s, int target, double coef, int magic) {       /* formule.charge_part */
+static double burn(Fight *f, Skill *s, int target, double coef, int magic) {       /* one tick of damage over time compared with the hit that applied it: close to x with no Defense, x² with a lot. Wiki: Formulas.md#10-damage-over-time */
     double whole = strike(f, s->caster, target, coef, magic, 1.0, f->clock);
     return whole ? strike(f, s->caster, target, coef, magic, s->dot_share, f->clock) / whole : 0.0;
 }
 static double armour(Fight *f, int caster, int unit, double now) { double a, d, r; return terms(f, caster, unit, 0, now, &a, &d, &r) ? d : 0.0; }
 
-/* ---- file des coups ----------------------------------------------------------------------------------------------------------------------------- */
+/* ---- hits in flight ------------------------------------------------------------------------------------------------------------------------------------------------ */
 static int sooner(const Event *a, const Event *b) {
     if (a->lands != b->lands) return a->lands < b->lands;
     if (a->caster != b->caster) return a->caster < b->caster;
     if (a->target != b->target) return a->target < b->target;
     return a->serial < b->serial;
 }
-static Event *push(Fight *f, double lands, int caster, int target, int kind) {      /* à finir de remplir avant l'appel à `rise` */
+static Event *push(Fight *f, double lands, int caster, int target, int kind) {      /* to be filled before calling `rise` */
     if (f->nheap >= f->room) {
         Event *more = realloc(f->heap, 2 * f->room * sizeof(Event));
         if (!more) { f->bad = 2; return &f->heap[0]; }
@@ -368,7 +391,7 @@ static Event pop(Fight *f) {
     f->heap[i] = e;
     return top;
 }
-static int first_cast(Fight *f) {                       /* le prochain lancer : (date, lanceur, compétence) */
+static int first_cast(Fight *f) {                       /* the next skill to fire: earliest, then by unit, then by skill. Wiki: Combat-Timeline.md#cooldowns */
     int best = -1;
     for (int k = 0; k < f->ncast; k++) {
         if (best < 0) { best = k; continue; }
@@ -378,7 +401,8 @@ static int first_cast(Fight *f) {                       /* le prochain lancer : 
     return best;
 }
 
-/* ---- couches ------------------------------------------------------------------------------------------------------------------------------------- */
+/* ---- stacks -------------------------------------------------------------------------------------------------------------------------------------------------------- */
+/* At the maximum number of stacks, a new one replaces the oldest. Wiki: Heroes.md#rules-for-every-hero */
 static int oldest(double *ends, int cap) { int at = 0; for (int k = 1; k < cap; k++) if (ends[k] < ends[at]) at = k; return at; }
 static void stack(Fight *f, int unit, Layer *w, int giver, double now) {
     if (cancels(f, unit, w->debuff, now)) return;
@@ -395,6 +419,7 @@ static void self_buff(Fight *f, Skill *s, double at) {
         put(f, s->caster, key(w->id, 1000 + index, -1), 1, &w->stat, &w->value, 1.0, at + w->lasts, w->dies);
     }
 }
+/* Stacks that last until the end of the battle (Fury, Weakness Detection). Wiki: Heroes.md#status-effects */
 static void mark(Fight *f, int caster, int target, Mark *m) {
     double *layers = &f->mark_layers[m->layers * SLOTS + target];
     *layers = least(*layers + 1.0, m->cap);
@@ -409,6 +434,7 @@ static void deliver(Fight *f, double when, Skill *s, int target, double coef, in
     if (s->planes < 0) self_buff(f, s, when);
     else if (n <= 0) for (int k = 0; k < s->planes; k++) self_buff(f, s, when);
 }
+/* One stack of damage over time: its value is locked now, the first tick comes one period later, and a full target refuses it. Wiki: Damage-Formula.md#damage-over-time, Game-Text-Errors.md#what-the-game-doesnt-tell-you */
 static void ignite(Fight *f, Skill *s, int target, double landed, double hit) {
     Charges *c = &f->charges[s->dot_slot * SLOTS + target]; int n = 0;
     for (int k = 0; k < c->n; k++) if (c->end[k] > landed) { c->end[n] = c->end[k]; n++; }
@@ -420,7 +446,7 @@ static void ignite(Fight *f, Skill *s, int target, double landed, double hit) {
     for (double tick = landed + s->dot_every; tick <= last; tick += s->dot_every) { Event *e = push(f, tick, s->caster, target, TICK); e->value = hit; rise(f); }
 }
 
-/* ---- ce que les héros posent (Controls._apply) ---------------------------------------------------------------------------------------------------- */
+/* ---- what heroes put on others ------------------------------------------------------------------------------------------------------------------------------------- */
 static void apply(Fight *f, int caster, Apply *a, double now) {
     int found[8], up[8], n = 0, all[8], m = alive(f, a->ours ? mine(caster) : !mine(caster), all);
     for (int k = 0; k < m; k++) if ((a->ours && a->kind != SHIELD) || !lord(all[k])) up[n++] = all[k];
@@ -444,7 +470,7 @@ static void apply(Fight *f, int caster, Apply *a, double now) {
         found[c++] = best;
     } else {
         int turn = f->turns[a->turn]++;
-        if (f->dice && a->kind == GUARD) {                          /* au hasard, première ligne et suzerain d'abord */
+        if (f->dice && a->kind == GUARD) {                          /* at random, front row and Overlord first */
             int mixed[8];
             if (nf) { sample(f, fr, nf, nf, mixed); memcpy(fr, mixed, nf * sizeof(int)); }
             if (nr) { sample(f, re, nr, nr, mixed); memcpy(re, mixed, nr * sizeof(int)); }
@@ -453,14 +479,14 @@ static void apply(Fight *f, int caster, Apply *a, double now) {
         for (int k = 0; k < nf && c < a->wide; k++) found[c++] = fr[(turn + k) % nf];
         for (int k = 0; k < nr && c < a->wide; k++) found[c++] = re[(turn + k) % nr];
     }
-    double away = 0;                                                /* garde et petit bouclier volent vers UN des alliés choisis, au hasard, et arrivent pour tous en même temps */
+    double away = 0;                                                /* the flight is measured to ONE random ally among those chosen; everyone gets it at that moment. Wiki: Combat-Timeline.md#flight-time */
     if (a->speed && c) {
         if (f->dice) away = flight(f, caster, found[below(f, c)], a->speed);
         else { for (int k = 0; k < c; k++) away += flight(f, caster, found[k], a->speed); away /= c; }
     }
     for (int k = 0; k < c; k++) { Event *e = push(f, now + away, caster, found[k], GIFT); e->skill = (int)(a - f->applies); rise(f); }
 }
-static void given(Fight *f, const Event *e) {                      /* garde ou petit bouclier arrivé à son allié */
+static void given(Fight *f, const Event *e) {                      /* Mitigation (Murphy, 3 stacks at most) or small shield (Lucius) reaching its ally. Wiki: Heroes.md#status-effects, Formulas.md#13-shields */
     Apply *a = &f->applies[e->skill]; int u = e->target, caster = e->caster;
     if (a->kind == SHIELD) {
         int k = 0;
@@ -479,19 +505,20 @@ static void on_cast(Fight *f, Skill *s, double now) {
     s->casts++;
     for (int k = 0; k < s->ncast; k++) if (s->casts % s->on_cast[k].every == 0) apply(f, s->caster, &f->applies[s->on_cast[k].apply], now);
 }
-/* effets « toutes les n attaques normales » : la garde part au tir, la Submersion à l'impact */
+/* "every n auto attacks": Mitigation leaves with the shot, Overwhelm on impact. Wiki: Heroes.md#murphy, Heroes.md#williams */
 static void normal_done(Fight *f, Skill *s, double now, int fired) {
     for (int k = 0; k < s->nnormal; k++) { Every *e = &s->on_normal[k]; if ((f->applies[e->apply].kind == GUARD) == fired && ++f->counters[e->counter] % e->every == 0) apply(f, s->caster, &f->applies[e->apply], now); }
 }
+/* Stuns that start when the skill is fired, before it lands (Schuyler); otherwise she may leave a Disruption. Wiki: Heroes.md#schuyler */
 static void shocked(Fight *f, Skill *s, int target, double now) {
     if (!s->stun || !s->early || lord(target)) return;
     if (chance(f, s, s->stun_chance)) stun(f, target, now, s->stun_lasts);
     else if (s->disturbs) f->disturbed[target] = now + f->disturb_tactic;
 }
 
-/* ---- cibles ------------------------------------------------------------------------------------------------------------------------------------------ */
+/* ---- targets ------------------------------------------------------------------------------------------------------------------------------------------------------- */
 typedef struct { int n, at[MAXTARGETS]; } Group;
-static int strongest(Fight *f, int caster, int side) {      /* héros debout à la plus haute Attaque du camp `side` */
+static int strongest(Fight *f, int caster, int side) {      /* "highest Attack" means Attack at the start of battle; ties are broken at random. Wiki: Heroes.md#rules-for-every-hero */
     int up[8], n = 0, best[8], c = 0; double top = 0; Camp *camp = &f->camp[side];
     for (int k = 0; k < 5; k++) { int i = camp->slots[k]; if (f->here[i] && !f->dead[i]) { up[n++] = i; if (n == 1 || f->base_attack[i] > top) top = f->base_attack[i]; } }
     if (!n) return caster;
@@ -499,6 +526,7 @@ static int strongest(Fight *f, int caster, int side) {      /* héros debout à 
     for (int k = 0; k < n; k++) if (f->base_attack[up[k]] == top) best[c++] = up[k];
     return one_of(f, best, c, turn);
 }
+/* Targets of each volley of a skill, from its targeting rule: all, front or back row first, random, lowest HP percentage, highest Attack, opposite, closest. Wiki: Heroes.md#who-aims-at-whom */
 static int volleys(Fight *f, Skill *s, const int *foes, int n, int extra, int only, Group *out) {
     int near = nearest(f, s->caster, foes, n), fr[8], nf = 0, re[8], nr = 0, count = only ? only : (s->cast > 1 ? s->cast : 1) + extra, tmp[MAXTARGETS];
     if (count > MAXVOLLEYS || s->wide > MAXTARGETS) { f->bad = 6; return 0; }
@@ -539,7 +567,7 @@ static double travel(Fight *f, Skill *s, Group *g, const int *foes, int n) {
     return arrival(f, s->speed, s->delay, s->caster, g->at, whole ? g->n : 1);
 }
 
-/* ---- effets à date fixe (_scheduled) -------------------------------------------------------------------------------------------------------------------- */
+/* ---- effects with a fixed date ------------------------------------------------------------------------------------------------------------------------------------- */
 static void pose(Fight *f, Made *m, int at) {
     int list[1], *to = m->target, n = m->ntargets;
     if (m->strongest) { list[0] = strongest(f, m->who, mine(m->who)); to = list; n = 1; }
@@ -566,7 +594,7 @@ static int due_first(Fight *f) {
     }
     return best;
 }
-/* puce qui vole : le temps vers une unité debout au hasard (`flies` 2 : le drone compte, sans délai) ; sans tirage, la moyenne */
+/* Drone chip effect in flight: time to one random standing unit (`flies` 2: the drone itself counts, with no delay); the average without dice. Wiki: Combat-Timeline.md#combat-drone */
 static double chip_flight(Fight *f, const int *to, int n, const double *away, int flies) {
     double seen[9], sum = 0; int k = 0;
     for (int i = 0; i < n; i++) if (!f->dead[to[i]]) { seen[k++] = away[i]; sum += away[i]; }
@@ -574,13 +602,14 @@ static double chip_flight(Fight *f, const int *to, int n, const double *away, in
     return !k ? 0 : f->dice ? seen[below(f, k)] : sum / k;
 }
 static double drone_next(Fight *f) { return f->in_flight ? f->next_volley : f->next_volley - f->drone_flight; }
+/* One drone shot: no critical, no morale, x0.8 against Aircraft. Wiki: Formulas.md#12-drone */
 static double drone_shot(Fight *f, Volley *v, int spot, double now) {
-    if (v->computed == 2) {                             /* formule.player_drone */
+    if (v->computed == 2) {                             /* our drone on a monster */
         Pve *t = &f->pve[spot]; const double *b = totals(f, spot, now); double attack = v->attack, defence = t->def * (1 + b[DEF_UP] - b[DEF_DOWN]);
         double taken = most(1 - (t->cut + b[CUT]) - (t->cut1[0] + b[CUT1]) + (t->more + b[MORE]) + (t->more1 + b[MORE1]), 0.25) * most(1 - (t->res + b[RES]) - (t->res1[0] + b[RES1]), 0.0) / (1 + (t->shield + b[SH]));
         return attack * attack / (attack + defence) * v->value[0] * taken * (f->type[spot] == 3 ? 0.8 : 1.0);
     }
-    if (v->computed == 3) {                             /* formule.monster_drone */
+    if (v->computed == 3) {                             /* a monster's drone on our units */
         double out = monster(f, 12, spot, v->attack, v->value[0], 0, 1.0, now);
         out *= 1 - totals(f, spot, now)[AUTO];
         return f->type[spot] == 3 ? out * (0.8 - f->pve[spot].v_held) : out;
@@ -595,6 +624,8 @@ static double drone_shot(Fight *f, Volley *v, int spot, double now) {
     double counter = kind == 3 ? 0.80 - t->held : 1.0;
     return attack * attack / (attack + K1 * defence) * v->value[0] * taken * resist * counter * (1 - b[AUTO]);
 }
+/* Everything whose date is known in advance, in this order when dates are equal: stuns of season vehicles, support casts, buffs, counterattack windows (Adam), focus orders (Marshall),
+ * drone shots, shields. A support whose caster is stunned at launch is lost. Wiki: Combat-Timeline.md#control-effects, Combat-Timeline.md#combat-drone, Combat-Timeline.md#shields */
 static void scheduled(Fight *f) {
     double clock = f->clock;
     while (f->surge < f->nsurge && f->surges[2 * f->surge] <= clock) {
@@ -612,7 +643,7 @@ static void scheduled(Fight *f) {
     }
     while (f->made < f->nmade && f->mades[f->made].lands <= clock) {
         Made *m = &f->mades[f->made];
-        if (m->flies) {                                     /* lancée : remise à sa place, à l'heure de son arrivée */
+        if (m->flies) {                                     /* just launched: put back in the list at its time of arrival */
             Made sent = *m; int k = f->made; double away = chip_flight(f, m->target, m->ntargets, m->away, m->flies);
             sent.flies = 0; sent.lands += away; sent.end += away;
             for (; k + 1 < f->nmade && f->mades[k + 1].lands < sent.lands; k++) f->mades[k] = f->mades[k + 1];
@@ -646,7 +677,7 @@ static void scheduled(Fight *f) {
             }
         }
     }
-    while (f->nvolley && drone_next(f) <= clock) {          /* le drone vise, puis touche `drone_flight` plus tard ceux qui sont encore debout */
+    while (f->nvolley && drone_next(f) <= clock) {          /* the drone aims, then `drone_flight` later hits those still standing */
         for (int v = 0; v < f->nvolley && f->in_flight; v++) {
             Volley *z = &f->volleys[v];
             for (int k = 0; k < z->aimed; k++) {
@@ -703,13 +734,14 @@ static double next_scheduled(Fight *f) {
     return t;
 }
 
-/* ---- invocation (Pebble) : à la deuxième Tactique de son héros, ou SUMMON_FALL ms après sa chute ; une seule par combat ------------------------------------- */
+/* ---- summon (Pebble) ----------------------------------------------------------------------------------------------------------------------------------------------- */
+/* Pebble arrives once per battle: at Carlie's second Tactics, or SUMMON_FALL after her fall. It hits the enemy with the highest Attack. Wiki: Heroes.md#carlie */
 static void call(Fight *f, Summon *p) {
     int foes[8], n = alive(f, !mine(p->who), foes);
     p->done = 1;
     if (!n) return;
-    memcpy(p->frozen, totals(f, p->who, f->clock), sizeof p->frozen);       /* les effets de son héros, tels qu'ils sont à cet instant */
-    p->frozen[DMG] -= p->less;                                              /* ses bonus de dégâts qu'elle n'a pas */
+    memcpy(p->frozen, totals(f, p->who, f->clock), sizeof p->frozen);       /* its hero's effects, frozen at this instant */
+    p->frozen[DMG] -= p->less;                                              /* the hero's damage bonuses it doesn't have */
     int best = strongest(f, p->who, !mine(p->who)), target = in(foes, n, best) ? best : foes[0];
     deliver(f, f->clock, &f->skill[p->skill], target, p->coef, p->magic, f->clock + p->away[target], 1);
     double lasts = 0;
@@ -725,7 +757,8 @@ static Summon *summoned(Fight *f, const Event *e) {
     return NULL;
 }
 
-/* ---- un coup arrive --------------------------------------------------------------------------------------------------------------------------------------- */
+/* ---- a hit lands --------------------------------------------------------------------------------------------------------------------------------------------------- */
+/* Furious Hunt: the Overlord strikes after enough allied criticals, with a minimum rest between two. Wiki: Overlord.md#what-each-skill-does, Formulas.md#11-overlord */
 static void hunt(Fight *f, int caster, double expected, Skill *by) {
     Camp *c = &f->camp[mine(caster)];
     if (c->need <= 0 || c->hunt < 0 || (c->hunted_by == caster && c->hunted_at == f->clock)) return;
@@ -742,16 +775,19 @@ static void hunt(Fight *f, int caster, double expected, Skill *by) {
         deliver(f, f->clock, &f->skill[c->hunt], target, c->burst, 0, f->clock + flight(f, c->lord, target, 20.0), 1);
     }
 }
-/* Between players, morale is unit against unit: each one's own "Morale Boost" cards raise its hits and lower those it takes. Elsewhere `morale` is 0: already in `mult`. */
+/* Season resistance and morale, between 1 and 2. Between players, morale is unit against unit: each one's own card raises its hits and lowers those it takes. Elsewhere `morale` is 0: it is already in `mult`.
+ * Wiki: Formulas.md#9-morale, Formulas.md#16-season-resistance, Morale-and-Troops.md#morale */
 static double edge(const Fight *f, int caster, int target) {
     double plain = f->mult[caster][target == 14];
     return f->morale[caster] ? plain * least(most(f->morale[caster] / f->card[target], 1.0), 2.0) : plain;
 }
+/* One hit on impact, with the buffs active at that moment: formula, critical, morale and resistance, Mitigation, damage-over-time bonus, then what the hit leaves behind.
+ * Wiki: Heroes.md#rules-for-every-hero, Formulas.md#8-critical-hits, Heroes.md#status-effects */
 static double hit(Fight *f, const Event *e, Summon *by) {
     Skill *s = &f->skill[e->skill]; int caster = e->caster, target = e->target, n = e->n, normal = s->normal, magic = s->energy || (e->magic && (f->both || mine(caster)));
     double clock = f->clock, val;
     if (f->immortal && !mine(caster)) return 0.0;
-    if (by) {                                               /* l'invocation frappe avec les effets figés de son héros, sans bonus de moral */
+    if (by) {                                               /* the summon hits with its hero's frozen effects, and without morale */
         Slot *own = &f->slot[caster];
         memcpy(own->sum, by->frozen, sizeof own->sum); own->from = -INFINITY; own->until = INFINITY; own->fresh = 1;
     }
@@ -781,7 +817,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     if (s->needle && chance(f, s, f->distract)) f->disturbed[target] = clock + f->disturb_hit;
     if (s->stun && !s->early) stun(f, target, clock, s->stun_lasts);
     share = 1.0;
-    if (s->charge >= 0) {
+    if (s->charge >= 0) {                                   /* EM Induction: more damage per stack already on the target. Wiki: Heroes.md#tesla */
         Charges *c = &f->charges[s->charge * SLOTS + target]; int up = 0;
         for (int k = 0; k < c->n; k++) up += c->end[k] > clock;
         share = 1.0 + least(s->gain * up, f->charged_cap);
@@ -800,6 +836,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
         if (normal && s->echo) { Event *x = push(f, clock + f->echo_delay, caster, target, ECHO); x->skill = e->skill; x->coef = e->coef; x->magic = magic; rise(f); }
     }
     Camp *c = &f->camp[mine(caster)];
+    /* Lethal Fireworks: from 4 stacks, each rocket splashes 3 other enemies. Wiki: Heroes.md#kimberly */
     if (s->blast && least(f->crits[caster], c->layer_cap) >= f->blast_at) {
         int near[8], m = 0, struck[8], wide;
         for (int k = 0; k < f->nunits; k++) { int i = f->order[k]; if (mine(i) != mine(caster) && !f->dead[i] && i != target && !lord(i)) near[m++] = i; }
@@ -822,6 +859,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     if (rate && f->here[c->lord] && !f->dead[c->lord]) hunt(f, caster, rate, s);
     return val;
 }
+/* EM Induction: each auto attack also adds one stack to another enemy of the back row. Wiki: Heroes.md#tesla */
 static void echo(Fight *f, const Event *e) {
     int up[8], rear[8], r = 0, caster = e->caster, n = alive(f, !mine(caster), up); Skill *s = &f->skill[e->skill];
     for (int k = 0; k < n; k++) if (!lord(up[k]) && !front(up[k]) && up[k] != e->target) rear[r++] = up[k];
@@ -830,6 +868,7 @@ static void echo(Fight *f, const Event *e) {
     double plain = strike(f, caster, target, e->coef, e->magic, 1.0, f->clock);
     if (plain) ignite(f, s, target, f->clock, plain * edge(f, caster, target) * burn(f, s, target, e->coef, e->magic) * (1.0 - total(f, target, FURY, f->clock)));
 }
+/* A counterattack, while Adam's window is open, at most once per second. A stunned hero doesn't answer, an Overwhelmed one does. Every sixth one fires the Armor Break Counter. Wiki: Heroes.md#adam, Combat-Timeline.md#control-effects */
 static void counter(Fight *f, int hero, int attacker) {
     Camp *c = &f->camp[mine(hero)]; double clock = f->clock; int open = 0;
     if (clock - f->last_counter[hero] < c->counter_gap) return;
@@ -850,12 +889,15 @@ static void counter(Fight *f, int hero, int attacker) {
         deliver(f, clock, &f->skill[f->arm_skill[i]], target, f->arm_coef, 0, clock + flight(f, i, target, f->arm_speed), 1);
     }
 }
+/* Skills that fire one shot after another choose each target when that shot leaves. Wiki: Combat-Timeline.md#flight-time */
 static void depart(Fight *f, const Event *e) {
     Skill *s = &f->skill[e->skill]; int foes[8], n = alive(f, !mine(e->caster), foes); Group g[1];
     if (f->dead[e->caster] || !n || !volleys(f, s, foes, n, 0, 1, g)) return;
     double lands = f->clock + travel(f, s, g, foes, n);
     for (int k = 0; k < g->n; k++) { deliver(f, e->when, s, g->at[k], e->coef, e->magic, lands, e->n + k); shocked(f, s, g->at[k], f->clock); }
 }
+/* The next event. A hit is lost if its target or its shooter has fallen; damage over time goes on. Shields absorb first, the one closest to expiring before the others, and count as damage dealt; the excess
+ * of a killing hit doesn't. Wiki: Combat-Timeline.md#flight-time, Combat-Timeline.md#shields, Combat-Timeline.md#damage-in-the-battle-report */
 static void land(Fight *f) {
     Event e = pop(f); int caster = e.caster, target = e.target; double clock = f->clock, val = e.value;
     if (e.kind == DEPARTURE) { depart(f, &e); return; }
@@ -896,7 +938,7 @@ static void land(Fight *f) {
     if (e.kind != TICK && !by && f->camp[mine(target)].nwindow && f->here[caster] && f->normal[target] >= 0 && mine(target) != mine(caster) && (f->both || f->awake || !lord(caster)) && !(f->both && e.kind == HIT && e.n < 0)) counter(f, target, caster);
 }
 
-/* ---- cibles sans ligne de visée entre joueurs : Codes et vieilles compétences de monstres (fin de Combat._cast et Combat._aim) --------------------------- */
+/* ---- targets of skills without a PvP targeting rule: Code Bosses and old monster skills ---------------------------------------------------------------------------- */
 static int spread(Fight *f, Skill *s, const int *foes, int n, int count, int *out) {
     int c = 0, near = nearest(f, s->caster, foes, n);
     if (s->everyone) { memcpy(out, foes, n * sizeof(int)); return n; }
@@ -941,7 +983,9 @@ static void launch_spread(Fight *f, Skill *s, double when, const int *foes, int 
     follow_up(f, s, when, foes, n);
 }
 
-/* ---- un lancer ----------------------------------------------------------------------------------------------------------------------------------------------- */
+/* ---- one cast ------------------------------------------------------------------------------------------------------------------------------------------------------ */
+/* One skill fires, then waits for its cooldown: base / (1 + cooldown speed), or attack speed for auto attacks. A stunned caster loses this cast. McGregor's taunt and Marshall's order redirect auto attacks only,
+ * and the order wins. Wiki: Formulas.md#14-cooldowns-and-flight-time, Combat-Timeline.md#control-effects, Heroes.md#who-aims-at-whom */
 static int cast(Fight *f, int at) {
     Cast *q = &f->queue[at]; double when = q->when; Skill *s = &f->skill[q->skill]; int caster = s->caster, foes[8], n, magic = q->magic; double coef = q->coef;
     double faster = most(1 + s->base + total(f, caster, s->normal ? FAST_N : FAST_T, when), 0.25);
@@ -1013,12 +1057,13 @@ static void follow_up(Fight *f, Skill *s, double when, const int *foes, int n) {
         deliver(f, when, x, rear, w->coef, w->magic, when + flight(f, caster, rear, 20.0) + f->follow_delay, 0);
     }
 }
+/* The battle stops the instant the last unit of one side falls. Wiki: Combat-Timeline.md#end-of-the-battle */
 static int wiped(Fight *f) {
     for (int side = 0; side < 2; side++) { int all = 1; for (int k = 0; k < 6; k++) { int i = f->camp[side].slots[k]; if (f->here[i] && !f->dead[i]) all = 0; } if (all) return 1; }
     return 0;
 }
 
-/* ---- lecture --------------------------------------------------------------------------------------------------------------------------------------------------- */
+/* ---- reading the input --------------------------------------------------------------------------------------------------------------------------------------------- */
 static int pairs(Fight *f, int *stat, double *val) { int n = taille(f, MAXPAIRS); for (int k = 0; k < n; k++) { stat[k] = entier(f); val[k] = lire(f); if (stat[k] >= STATS) f->bad = 8; } return n; }
 static int places(Fight *f, int *to) { int n = taille(f, 8); for (int k = 0; k < n; k++) { to[k] = entier(f); if (to[k] < 1 || to[k] >= SLOTS) { f->bad = 9; to[k] = 1; } } return n; }
 static Layer layer(Fight *f) {
@@ -1124,11 +1169,11 @@ static void load(Fight *f) {
     if (f->left) f->bad = 12;
 }
 
-/* Rend 0 et remplit `out` : durée, puis pour chaque emplacement 1 à 14 : PV, dégâts faits, dégâts reçus, instant de mort (-1 : debout) ; lignes du journal (même s'il était trop court) ;
- * brûlures de chaque emplacement 0 à 14 (tics, dégâts) ; puis (coups, dégâts) de chaque compétence, dans l'ordre reçu.
- * `log` (facultatif) : ROW nombres par ligne, `lines` lignes au plus. Genre 0, un tir : départ, lanceur, compétence, cible ; genre 1 (monstre) ou 2, un coup arrivé : les mêmes, valeur, valeur sans
- * critique, chance de critique ; genre 3, ce qui touche : arrivée, lanceur, compétence (0 brûlure, -1 éclat ou drone), cible, dégâts avant boucliers, riposte ; genre 4, un effet : instant, unité, effet,
- * lanceur, statistique, valeur, fin (0 : retiré), couche. Autre valeur rendue : combat refusé. */
+/* Returns 0 and fills `out`: duration, then for each slot 1 to 14: HP, damage dealt, damage taken, time of death (-1: standing); number of log lines (even when the log was too short);
+ * damage over time of each slot 0 to 14 (ticks, damage); then (hits, damage) of each skill, in input order.
+ * `log` (optional): ROW numbers per line, `lines` lines at most. Kind 0, a shot: departure, caster, skill, target; kind 1 (monster) or 2, a hit that landed: the same, value, value without
+ * critical, critical chance; kind 3, what reaches HP or shields: time, caster, skill (0 damage over time, -1 splash or drone), target, damage before shields, counterattack; kind 4, an effect: time,
+ * unit, effect, caster, stat, value, end (0: removed), stack. Any other value returned: battle refused. */
 EXPORT int combat(const double *in, int count, double *out, int size, double *log, int lines) {
     Fight *f = calloc(1, sizeof(Fight)); int bad;
     if (!f) return 2;
