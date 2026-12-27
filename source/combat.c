@@ -295,7 +295,7 @@ static int terms(Fight *f, int caster, int target, int magic, double now, double
     double taken = most(1 - (t->cut + b[CUT]) - (t->cut1 + b[CUT1 + one]) + (t->more + b[MORE]) + (t->more1 + b[MORE1 + one]), 0.25);
     double resist = most(1 - (t->res + b[RES]) - (t->res1 + b[RES1 + one]), 0.0);
     resist /= 1 + (t->shield + b[SH]) + (v ? t->by_type + b[SH + v] : 0.0);
-    double out = most(bonus, 0.0) * taken * resist * (lord(caster) ? 1 / 1.75 : 1.0);
+    double out = most(bonus, 1.0) * taken * resist * (lord(caster) ? 1 / 1.75 : 1.0);
     if (m && BEATEN_BY[m] == v) out *= 0.8 + o->softened - t->held;
     else if (v && BEATEN_BY[v] == m) out *= 1.0 + o->counter;
     *rest = out;
@@ -315,7 +315,7 @@ static double report(Fight *f, int caster, int target, double coef, int one, dou
     double bonus = o->bonus[one] + a[DMG] + a[DMG1 + one] - (o->less + a[LESS]) - (o->less1[one] + a[LESS1 + one]) - o->ignored;
     double taken = most(1 - (t->cut + b[CUT]) - (t->cut1[one] + b[CUT1 + one]) + (t->more + b[MORE]) + t->by_type[m], 0.25);
     double resist = (1 - (t->res + b[RES])) * (1 - (t->res1[one] + b[RES1 + one]));
-    double out = attack * attack / (attack + defence) * coef * bonus * taken * resist / (1 + (t->shield + b[SH])) * o->team;
+    double out = attack * attack / (attack + defence) * coef * most(bonus, 1.0) * taken * resist / (1 + (t->shield + b[SH])) * o->team;
     if (m && v) { if (BEATEN_BY[m] == v) out *= 0.8 + o->held; else if (BEATEN_BY[v] == m) out *= 1.0 + o->counter; }
     return out;
 }
@@ -333,7 +333,7 @@ static double monster(Fight *f, int caster, int target, double with, double coef
     add(&cuts, t->v_cut + b[CUT]); add(&cuts, t->v_cut1[one] + b[CUT1 + one]); add(&cuts, t->v_cut3 + b[CUT3]); add(&cuts, t->v_cut6 + b[CUT6]);
     double taken = most(1 - value(cuts) + (t->v_more + b[MORE]) + (t->v_more1[one] + b[MORE1 + one]), 0.25);
     double resist = most(1 - (t->v_res + b[RES]) - (t->v_res1[one] + b[RES1 + one]), 0.0) / (1 + (t->v_shield + b[SH]) + (v ? t->v_type + b[SH + v] : 0.0));
-    double out = attack * attack / (attack + defence) * coef * most(bonus, 0.0) * taken * resist;
+    double out = attack * attack / (attack + defence) * coef * most(bonus, 1.0) * taken * resist;         /* debuffs cancel damage bonuses, but never go below 100%. Wiki: Formulas.md#5-damage-bonuses */
     if (m && BEATEN_BY[m] == v) out *= 0.8 - t->v_held;
     return out;
 }
