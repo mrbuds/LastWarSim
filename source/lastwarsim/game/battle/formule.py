@@ -17,11 +17,31 @@ def skill_coefficient(row, level):
             if part.startswith('1,') and part.count(',') == 2:
                 _, base, gain = map(float, part.split(','))
                 return (base + gain * level) * float(row['damage_to_monster'])
+    said = said_rate(row)
+    if said:
+        return (said[0] + said[1] * level) / shared(row)
     for part in row.get('bullet_damage_rate') or []:
         base, gain = map(float, str(part).split(';'))
         if base or gain:
             return (base + gain * level) * float(row.get('damage_ratio') or 1) / shared(row)
     return None
+
+def said_rate(row):
+    if not _SAID:
+        from .journal import table
+        groups = {}
+        for skill_id, line in table('lw_hero_skill').items():
+            skill_id = str(skill_id)
+            if skill_id[:2] == '50' and len(skill_id) in (6, 7) and line.get('bullet_damage_rate') and (str(line.get('actionType')) == '1'):
+                part = next((p.split(',') for p in str(line.get('desc_para') or '').split('|') if p.startswith('1,') and p.count(',') == 2), None)
+                if part:
+                    groups.setdefault(skill_id[:-1], {})[skill_id] = (float(part[1]), float(part[2]))
+        _SAID[''] = None
+        for lines in groups.values():
+            if len(set(lines.values())) > 1:
+                _SAID.update(lines)
+    return _SAID.get(str(row.get('id')))
+_SAID = {}
 
 def shared(row):
     if str(row.get('is_normal_attack')) != '1' or not isinstance(row.get('effect_pvp'), list):

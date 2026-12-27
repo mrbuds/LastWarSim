@@ -17,7 +17,7 @@
  * Slots: 1-5 our heroes, 6-10 enemy heroes, 11 our drone, 12 the enemy drone, 13 our Overlord, 14 the enemy Overlord. Times are in ms.
  * Without dice, every random choice is replaced by its average or by taking turns, so that two runs give the same battle. */
 
-#define FORMAT 6
+#define FORMAT 7
 #define SUMMON_FALL 1000.0                              /* ms from Carlie's fall to Pebble's arrival, when no second Tactics was cast before. Wiki: Heroes.md#carlie */
 #define SLOTS 15
 #define STATS 64
@@ -37,22 +37,22 @@
 
 enum { ATT_UP, ATT_DOWN, DMG, DMG1, DMG2, LESS, LESS1, LESS2, DEF_UP, DEF_DOWN, CUT, CUT1, CUT2, MORE, MORE1, MORE2, RES, RES1, RES2, SH, SH1, SH2, SH3, CRIT, CRITX, CRITRES, CRITXRES,
        NORMALS, COUNTERS, AUTO, FURY, FAST_N, FAST_T, ATT_BASE, CUT3, CUT6 };
-enum { HIT, VALUE, TICK, DEPARTURE, RESET, ECHO, GIFT, CALL, AURA };
+enum { HIT, VALUE, TICK, DEPARTURE, RESET, ECHO, GIFT, CALL, AURA, DISPEL };
 enum { SILENCE, SHIELD, GUARD };
 enum { PVP, SEASON, CODEBOSS };                        /* damage formula: between players, against a monster, against a Code Boss */
 
 typedef struct { double a, b, c; } Key;                 /* what identifies an effect: (buff, caster, stack) */
-typedef struct { Key key; double end; int dies, n, stat[MAXPAIRS]; double value[MAXPAIRS]; } Buff;
+typedef struct { Key key; double end, since; int dies, n, stat[MAXPAIRS]; double value[MAXPAIRS]; } Buff;
 typedef struct { int count, fresh; double from, until, sum[STATS]; Buff *at; } Slot;
 typedef struct { double id, value, lasts; int stat, cap, debuff, dies, stack; } Layer;      /* effect applied one stack at a time */
 typedef struct { double id; int dies, n, stat[MAXPAIRS]; double value[MAXPAIRS], cap; int layers; } Mark;
 typedef struct { double id, lasts, part, block, speed; int kind, wide, front, other, ours, cap, turn; } Apply;
-typedef struct { int skill, magic, worn; double coef; } Follow;
+typedef struct { int skill, magic, worn, every, count, wide; double coef, delay, needs; } Follow;       /* `wide`: hits every target of its rule; `every`: one shot out of so many; `needs`: only while the caster has this effect */
 typedef struct { int every, apply, counter; } Every;
 typedef struct {
     int caster, normal, energy, rule, place, other, wide, cast, count, silent, shells, resettable, stun, early, disturbs, needle, charge, echo, blast, twice, planes, dot, dot_slot, dot_cap, grant,
-        everyone, salvo, basic, aim, aplace, aother, awide, legacy, hits, taunt, taunt_count, taunt_front, tactic, mark, nweak, nself, ncast, nnormal, nfollow, turn, casts, chances;
-    double id, gap, speed, delay, base, rank, stun_chance, stun_lasts, gain, dot_share, dot_every, dot_lasts, taunt_lasts, mean, quick, carry, total, immune[SLOTS];
+        everyone, salvo, basic, aim, aplace, aother, awide, legacy, hits, taunt, taunt_count, taunt_front, tactic, mark, nweak, nself, ncast, nnormal, nfollow, turn, casts, chances, bounce, dispel, dispel_step, dispel_most, ward, wards;
+    double id, gap, speed, delay, base, rank, stun_chance, stun_lasts, gain, dot_share, dot_every, dot_lasts, taunt_lasts, mean, quick, carry, total, heavy, roof, dispel_delay, breaks, ward_lasts, immune[SLOTS];
     Layer *weak, *self; Every *on_cast, *on_normal; Follow *follow;
 } Skill;
 typedef struct { double when, coef, period; int skill, magic; } Cast;
@@ -93,18 +93,19 @@ typedef struct {
     Ours ours[SLOTS][2]; Theirs theirs[SLOTS][2]; Pve pve[SLOTS];
     int rules, both, awake, immortal, boss_type, plays[SLOTS]; double power, mult[SLOTS][2], alone[SLOTS], morale[SLOTS], card[SLOTS], *log; int nlog, rlog; double dot_total[SLOTS]; int dot_hits[SLOTS];
     double between[SLOTS][SLOTS], aim[SLOTS][SLOTS];
-    double factor[2], limit, layer_bonus, layer_cap_all, blast_at, blast_delay, blast_part, echo_delay, follow_delay, assault_lasts, charged_cap, drone_period, distract, disturb_hit, disturb_tactic, reset_delay, surge_lasts;
+    double factor[2], limit, layer_bonus, layer_cap_all, blast_at, blast_delay, blast_part, echo_delay, assault_lasts, charged_cap, drone_period, distract, disturb_hit, disturb_tactic, reset_delay, surge_lasts;
     int blast_wide, vortex_stat, vortex_dies, layer_dies, arm_every, breaker_every, near_ok[2];
     Layer haste; Mark arm[2]; double arm_buff_lasts[2];
     Slot slot[SLOTS]; Camp camp[2];
-    int nskill, ncast, nmade, made, ngrant, grant, nassault, nvolley, nsurge, surge, ndue, nmark, napply, ntaunt[SLOTS], nstack, nlayers;
+    int nslot, nskill, ncast, nmade, made, ngrant, grant, nassault, nvolley, nsurge, surge, ndue, nmark, napply, ntaunt[SLOTS], nstack, nlayers;
     Skill *skill; Cast *queue; Made *mades; Grant *grants; Assault *assaults; Summon *summons; int nsummon; Volley *volleys; double *surges; Cast *due; Mark *marks; Apply *applies; Layer *taunts[SLOTS]; Mark *taunt_marks[SLOTS];
+    int nclear; double *clear;                                      /* hero buffs that Fiona can dispel */
     double *stacks; int *layers, *nlayer; double *mark_layers; Charges *charges; int *turns; int *counters;
     Event *heap; int nheap, room; int64_t serial;
     double clock, wake, next_volley, drone_flight; int in_flight;
     int dead[SLOTS], ndead; double died[SLOTS], dealt[SLOTS], taken[SLOTS];
     Soak *soak[SLOTS]; int nsoak[SLOTS], rsoak[SLOTS];
-    double since[SLOTS], stunned[SLOTS], silenced[SLOTS], disturbed[SLOTS], guard[SLOTS][8]; int nguard[SLOTS];
+    double since[SLOTS], stunned[SLOTS], silenced[SLOTS], disturbed[SLOTS], ward[SLOTS], guard[SLOTS][8]; int nguard[SLOTS];
     double taunt_until[SLOTS], last_counter[SLOTS], crits[SLOTS], carry[SLOTS]; int taunted_by[SLOTS], taunts_done[SLOTS], last_target[SLOTS], turn_echo[SLOTS], turn_blast[SLOTS], turn_strong[SLOTS];
     int dice; uint32_t mt[624]; int mti;
     void *owned[4096]; int nowned;
@@ -195,7 +196,7 @@ static void posed(Fight *f, int unit, const Buff *b, double end) {
 static void put(Fight *f, int unit, Key k, int n, const int *stat, const double *val, double scale, double end, int dies) {
     Slot *s = &f->slot[unit]; Buff *b = find(s, k);
     if (!b) { if (s->count >= MAXBUFF) { f->bad = 4; return; } b = &s->at[s->count++]; b->key = k; }
-    b->end = end; b->dies = dies; b->n = n; s->fresh = 0;
+    b->end = end; b->since = f->clock; b->dies = dies; b->n = n; s->fresh = 0;
     for (int i = 0; i < n; i++) { b->stat[i] = stat[i]; b->value[i] = val[i] * scale; }
     posed(f, unit, b, end);
 }
@@ -224,7 +225,9 @@ static void vortex(Fight *f, int hero) {
 /* A stun blocks everything; Overwhelm (`silenced`) blocks auto attacks only. Wiki: Combat-Timeline.md#control-effects */
 static int blocks(Fight *f, int u, int normal, double now) { return (f->since[u] <= now && now < f->stunned[u]) || (normal && f->silenced[u] > now); }
 static int stunned(Fight *f, int u, double now) { return blocks(f, u, 0, now + SAME); }
-static void stun(Fight *f, int u, double now, double lasts) { if (f->stunned[u] <= now) f->since[u] = now; f->stunned[u] = now + lasts; }
+/* Tesla Barrier: cancels one control effect, then disappears. Wiki: Heroes.md#stetmann */
+static int warded(Fight *f, int u, double now) { if (f->ward[u] <= now) return 0; f->ward[u] = 0; return 1; }
+static void stun(Fight *f, int u, double now, double lasts) { if (warded(f, u, now)) return; if (f->stunned[u] <= now) f->since[u] = now; f->stunned[u] = now + lasts; }
 /* Disruption cancels the next stat buff received, then disappears. Wiki: Heroes.md#status-effects */
 static int cancels(Fight *f, int u, int debuff, double now) { if (f->disturbed[u] <= now || debuff) return 0; f->disturbed[u] = 0; return 1; }
 static int chance(Fight *f, Skill *s, double part) {
@@ -356,6 +359,13 @@ static double burn(Fight *f, Skill *s, int target, double coef, int magic) {    
     double whole = strike(f, s->caster, target, coef, magic, 1.0, f->clock);
     return whole ? strike(f, s->caster, target, coef, magic, s->dot_share, f->clock) / whole : 0.0;
 }
+/* Current Attack of a unit, bonuses included, before the target's Defense. */
+static double might(Fight *f, int caster, int target, int magic, double now) {
+    double attack, defence, rest; const double *a = totals(f, caster, now); Pve *o = &f->pve[caster];
+    if (f->rules == PVP) return terms(f, caster, target, magic, now, &attack, &defence, &rest) ? attack : 0.0;
+    if (!mine(caster)) return f->base50007[caster] * (o->m_att + a[ATT_BASE]) * (o->m_form + a[ATT_UP] - a[ATT_DOWN]);
+    return (o->base * (o->form + a[ATT_UP] - a[ATT_DOWN]) + o->flat) * o->share;
+}
 static double armour(Fight *f, int caster, int unit, double now) { double a, d, r; return terms(f, caster, unit, 0, now, &a, &d, &r) ? d : 0.0; }
 
 /* ---- hits in flight ------------------------------------------------------------------------------------------------------------------------------------------------ */
@@ -460,7 +470,7 @@ static void apply(Fight *f, int caster, Apply *a, double now) {
         int turn = f->turns[a->turn]++;
         for (int k = 0; k < count; k++) if (worth[k] == best) found[c++] = row[k];
         int chosen = one_of(f, found, c, turn);
-        f->silenced[chosen] = most(f->silenced[chosen], now + a->lasts);
+        if (!warded(f, chosen, now)) f->silenced[chosen] = most(f->silenced[chosen], now + a->lasts);
         return;
     }
     int c = 0;
@@ -540,6 +550,10 @@ static int volleys(Fight *f, Skill *s, const int *foes, int n, int extra, int on
             for (int k = 0; k < h; k++) { part[k] = round6(f->hp[heroes[k]] / most(f->top[heroes[k]], 1.0)); if (!k || part[k] < best) best = part[k]; }
             for (int k = 0; k < h; k++) if (part[k] == best) low[c++] = heroes[k];
             mixed(f, low, c, s->caster, turn, tmp); g->at[g->n++] = tmp[0];
+        } else if (s->other == 11) {                          /* the enemy with the most HP left */
+            int best = foes[0];
+            for (int k = 1; k < n; k++) if (lord(best) || (!lord(foes[k]) && f->hp[foes[k]] > f->hp[best])) best = foes[k];
+            g->at[g->n++] = best;
         } else if (s->other == 6) { int best = strongest(f, s->caster, !mine(s->caster)); g->at[g->n++] = in(foes, n, best) ? best : near; }
         else if (s->place == 0) { memcpy(g->at, foes, n * sizeof(int)); g->n = n; }
         else if (s->place == 5 || s->place == 6) {
@@ -791,6 +805,14 @@ static double hit(Fight *f, const Event *e, Summon *by) {
         Slot *own = &f->slot[caster];
         memcpy(own->sum, by->frozen, sizeof own->sum); own->from = -INFINITY; own->until = INFINITY; own->fresh = 1;
     }
+    if (s->heavy) {                                         /* Devastating Shell: a share of the target's current HP, no reduction, no critical, but limited by the caster's Attack. Wiki: Heroes.md#morrison */
+        val = least(s->heavy * f->hp[target], s->roof * might(f, caster, target, magic, clock));
+        for (int k = 0; k < s->nweak; k++) stack(f, target, &s->weak[k], caster, clock);
+        s->hits++; s->total += val;
+        double *row = line(f);
+        if (row) { row[0] = f->plays[caster] ? 2 : 1; row[1] = e->when; row[2] = caster; row[3] = s->id; row[4] = target; row[5] = row[6] = val; }
+        return val;
+    }
     val = strike(f, caster, target, e->coef, magic, 1.0, clock);
     if (by && f->rules == CODEBOSS) val /= f->power;
     if (!val) { if (by) f->slot[caster].fresh = 0; return 0.0; }
@@ -896,6 +918,61 @@ static void depart(Fight *f, const Event *e) {
     double lands = f->clock + travel(f, s, g, foes, n);
     for (int k = 0; k < g->n; k++) { deliver(f, e->when, s, g->at[k], e->coef, e->magic, lands, e->n + k); shocked(f, s, g->at[k], f->clock); }
 }
+/* Vortex Resonance: the lightning leaves 1 ms after it lands, towards another random enemy, and goes on even if its target fell on the way. Wiki: Heroes.md#tesla */
+static void bounce(Fight *f, const Event *e) {
+    Skill *s = &f->skill[e->skill]; int foes[8], others[8], m = 0, n = alive(f, !mine(e->caster), foes);
+    for (int k = 0; k < n; k++) if (foes[k] != e->target) others[m++] = foes[k];
+    if (!m) return;
+    int next = one_of(f, others, m, s->turn); s->turn++;
+    deliver(f, e->when, s, next, e->coef, e->magic, f->clock + 1.0 + flight(f, e->target, next, s->speed), e->n + 1);
+}
+/* Atomic Blast with Fiona's exclusive weapon: removes attribute buffs given by enemy heroes, the latest first; one more for every `dispel_step` stacks of damage over time on the enemies. Wiki: Heroes.md#fiona */
+static void dispel(Fight *f, const Event *e) {
+    Skill *s = &f->skill[e->skill]; int foes[8], n = alive(f, !mine(e->caster), foes), count = s->dispel, burning = 0;
+    if (f->dead[e->caster]) return;
+    if (s->dispel_step) {
+        for (int k = 0; k < n; k++) for (int j = 0; j < f->nslot; j++) { Charges *c = &f->charges[j * SLOTS + foes[k]]; for (int i = 0; i < c->n; i++) burning += c->end[i] > f->clock; }
+        burning /= s->dispel_step;
+        count += burning < s->dispel_most ? burning : s->dispel_most;
+    }
+    for (; count > 0; count--) {
+        int m = 0, who[8], at[8]; double latest = 0;                /* one candidate per unit, its latest */
+        for (int k = 0; k < n; k++) {
+            Slot *slot = &f->slot[foes[k]]; int best = -1;
+            for (int i = 0; i < slot->count; i++) {
+                Buff *b = &slot->at[i]; int known = 0;
+                if (b->end <= f->clock || (best >= 0 && b->since <= slot->at[best].since)) continue;
+                for (int j = 0; j < f->nclear && !known; j++) known = f->clear[j] == b->key.a;
+                if (known) best = i;
+            }
+            if (best < 0) continue;
+            if (!m || slot->at[best].since > latest) { latest = slot->at[best].since; m = 0; }
+            if (slot->at[best].since == latest) { who[m] = foes[k]; at[m++] = best; }
+        }
+        if (!m) return;
+        int pick = f->dice ? below(f, m) : s->turn++ % m; Slot *slot = &f->slot[who[pick]]; Buff *b = &slot->at[at[pick]];
+        posed(f, who[pick], b, 0); drop(slot, b);
+    }
+}
+/* What is left of `amount` after the shields of a unit. */
+static double absorb(Fight *f, int target, double amount) {
+    int m = f->nsoak[target], order[256];
+    for (int k = 0; k < m; k++) { int i = k; while (i && f->soak[target][order[i - 1]].end > f->soak[target][k].end) { order[i] = order[i - 1]; i--; } order[i] = k; }
+    for (int k = 0; k < m; k++) {
+        Soak *s = &f->soak[target][order[k]];
+        if (s->end <= f->clock || amount <= 0 || s->amount <= 0) continue;
+        double used = least(s->amount, amount);
+        s->amount -= used; amount -= used;
+        if (s->amount <= 0 && f->breaker[s->who]) { Layer w = f->haste; w.stack += s->who; stack(f, target, &w, s->who, f->clock); }
+    }
+    return amount;
+}
+/* Stetmann with his exclusive weapon: just before the hit, a shielded target takes an extra 100% of his Attack, on the shield only: no Defense, reduction or critical. Wiki: Heroes.md#stetmann */
+static void shatter(Fight *f, const Event *e) {
+    Skill *s = &f->skill[e->skill]; double raw = s->breaks * might(f, e->caster, e->target, s->energy, f->clock), done = raw - absorb(f, e->target, raw), *row = f->log && done > 0 ? line(f) : NULL;
+    if (row) { row[0] = 3; row[1] = f->clock; row[2] = e->caster; row[3] = s->id; row[4] = e->target; row[5] = done; row[6] = e->n < 0; }
+    f->dealt[e->caster] += done;
+}
 /* The next event. A hit is lost if its target or its shooter has fallen; damage over time goes on. Shields absorb first, the one closest to expiring before the others, and count as damage dealt; the excess
  * of a killing hit doesn't. Wiki: Combat-Timeline.md#flight-time, Combat-Timeline.md#shields, Combat-Timeline.md#damage-in-the-battle-report */
 static void land(Fight *f) {
@@ -908,25 +985,18 @@ static void land(Fight *f) {
     if (e.kind == ECHO) { echo(f, &e); return; }
     if (e.kind == CALL) { call(f, &f->summons[e.skill]); return; }
     if (e.kind == AURA) { aura(f, &f->summons[e.skill]); return; }
+    if (e.kind == DISPEL) { dispel(f, &e); return; }
+    if (e.kind == HIT && f->skill[e.skill].bounce > e.n && e.n >= 0 && !(f->dead[caster] && f->died[caster] <= clock - 1)) bounce(f, &e);
     if (f->dead[target]) return;
     Summon *by = summoned(f, &e);
     if (!by && e.kind != TICK && f->dead[caster] && f->died[caster] <= clock - 1) return;
     if (e.kind == GIFT) { given(f, &e); return; }
+    if (e.kind == HIT && f->skill[e.skill].breaks && f->nsoak[target]) shatter(f, &e);
     if (e.kind == HIT) val = hit(f, &e, by);
     if (e.kind == TICK) { f->dot_hits[caster]++; f->dot_total[caster] += val; }
     double soaked = val, *row = f->log && val ? line(f) : NULL;
     if (row) { row[0] = 3; row[1] = clock; row[2] = caster; row[3] = e.kind == HIT ? f->skill[e.skill].id : e.kind == TICK ? 0 : -1; row[4] = target; row[5] = val; row[6] = e.kind == HIT && e.n < 0; }
-    if (f->nsoak[target]) {
-        int m = f->nsoak[target], order[256];
-        for (int k = 0; k < m; k++) { int i = k; while (i && f->soak[target][order[i - 1]].end > f->soak[target][k].end) { order[i] = order[i - 1]; i--; } order[i] = k; }
-        for (int k = 0; k < m; k++) {
-            Soak *s = &f->soak[target][order[k]];
-            if (s->end <= clock || soaked <= 0 || s->amount <= 0) continue;
-            double used = least(s->amount, soaked);
-            s->amount -= used; soaked -= used;
-            if (s->amount <= 0 && f->breaker[s->who]) { Layer w = f->haste; w.stack += s->who; stack(f, target, &w, s->who, clock); }
-        }
-    }
+    if (f->nsoak[target]) soaked = absorb(f, target, soaked);
     f->hp[target] -= soaked; f->taken[target] += soaked;
     f->dealt[caster] += val - most(-f->hp[target], 0.0);
     if (f->hp[target] <= 0) {
@@ -1007,11 +1077,12 @@ static int cast(Fight *f, int at) {
         for (int k = 0; k < o; k++) struck[c++] = others[(turn + k) % o];
         for (int k = 0; k < c && k < s->taunt_count; k++) {
             int part = struck[k];
-            if (when < s->immune[part]) { f->taunted_by[part] = caster; f->taunt_until[part] = when + s->taunt_lasts; }
+            if (when < s->immune[part] && !warded(f, part, when)) { f->taunted_by[part] = caster; f->taunt_until[part] = when + s->taunt_lasts; }
             for (int i = 0; i < f->ntaunt[caster]; i++) { Mark *m = &f->taunt_marks[caster][i]; put(f, part, key(m->id, caster, -1), m->n, m->stat, m->value, 1.0, when + m->cap, m->dies); }
             if (s->tactic >= 0) mark(f, caster, part, &f->marks[s->tactic]);
         }
     }
+    if (s->dispel) { Event *e = push(f, when + s->dispel_delay, caster, 0, DISPEL); e->skill = q->skill; rise(f); }
     if (s->silent) return 1;
     int extra = 0, fired = s->count; Camp *c = &f->camp[mine(caster)];
     if (s->mean) {
@@ -1044,17 +1115,25 @@ static int cast(Fight *f, int at) {
     return 1;
 }
 static void follow_up(Fight *f, Skill *s, double when, const int *foes, int n) {
+    if (s->ward && ++s->wards % s->ward == 0) f->ward[s->caster] = when + s->ward_lasts;
     int caster = s->caster;
     for (int k = 0; k < s->nfollow; k++) {
         Follow *w = &s->follow[k]; Skill *x = &f->skill[w->skill]; int rear;
+        if (w->needs) { Slot *own = &f->slot[caster]; int held = 0; for (int i = 0; i < own->count; i++) held |= own->at[i].key.a == w->needs && own->at[i].end > when; if (!held) continue; }
+        if (++w->count % w->every) continue;
         if (w->worn >= 0) {
             int up[8], best = 0, m = 0, list[8], tmp[MAXTARGETS];
             for (int i = 0; i < n; i++) { Charges *h = &f->charges[w->worn * SLOTS + foes[i]]; up[i] = 0; for (int j = 0; j < h->n; j++) up[i] += h->end[j] > when; if (up[i] > best) best = up[i]; }
             for (int i = 0; i < n; i++) if (up[i] == best) list[m++] = foes[i];
             mixed(f, list, m, caster, x->turn, tmp); x->turn++; rear = tmp[0];
+        } else if (w->wide) {
+            Group g[1]; if (!volleys(f, x, foes, n, 0, 1, g)) return;
+            double lands = when + travel(f, x, g, foes, n) + w->delay;
+            for (int i = 0; i < g->n; i++) deliver(f, when, x, g->at[i], w->coef, w->magic, lands, i);
+            continue;
         } else if (x->rule) { Group one[1]; if (!volleys(f, x, foes, n, 0, 1, one)) return; rear = one->at[0]; }
         else { rear = foes[n - 1]; for (int i = n - 1; i >= 0; i--) if (!lord(foes[i])) { rear = foes[i]; break; } }
-        deliver(f, when, x, rear, w->coef, w->magic, when + flight(f, caster, rear, 20.0) + f->follow_delay, 0);
+        deliver(f, when, x, rear, w->coef, w->magic, when + flight(f, caster, rear, 20.0) + w->delay, 0);
     }
 }
 /* The battle stops the instant the last unit of one side falls. Wiki: Combat-Timeline.md#end-of-the-battle */
@@ -1092,13 +1171,14 @@ static void load(Fight *f) {
         for (int n = taille(f, 32); n > 0; n--) { double stat = lire(f), id = lire(f); int s = (int)stat; double v = lire(f); put(f, i, key(-2, i, id), 1, &s, &v, 1.0, FOREVER, 0); }
     }
     for (int a = 1; a < SLOTS; a++) for (int b = 1; b < SLOTS; b++) if (f->here[a] && f->here[b]) { f->between[a][b] = lire(f); f->aim[a][b] = lire(f); }
-    double *numbers[] = {&f->factor[0], &f->factor[1], &f->limit, &f->layer_bonus, &f->layer_cap_all, &f->blast_at, &f->blast_delay, &f->blast_part, &f->echo_delay, &f->follow_delay,
+    double *numbers[] = {&f->factor[0], &f->factor[1], &f->limit, &f->layer_bonus, &f->layer_cap_all, &f->blast_at, &f->blast_delay, &f->blast_part, &f->echo_delay,
                          &f->assault_lasts, &f->charged_cap, &f->drone_period, &f->distract, &f->disturb_hit, &f->disturb_tactic, &f->reset_delay, &f->surge_lasts, &f->vortex_value, &f->arm_coef, &f->arm_speed};
     for (size_t k = 0; k < sizeof numbers / sizeof *numbers; k++) *numbers[k] = lire(f);
     int *whole[] = {&f->blast_wide, &f->vortex_stat, &f->vortex_dies, &f->layer_dies, &f->arm_every, &f->breaker_every, &f->near_ok[0], &f->near_ok[1]};
     for (size_t k = 0; k < sizeof whole / sizeof *whole; k++) *whole[k] = entier(f);
     for (int k = 0; k < f->nunits; k++) if (f->vortex[f->order[k]]) vortex(f, f->order[k]);
     f->haste = layer(f);
+    f->nclear = taille(f, 500); f->clear = grab(f, f->nclear, sizeof(double)); for (int k = 0; k < f->nclear; k++) f->clear[k] = lire(f);
     for (int k = 0; k < 2; k++) { f->arm[k] = marker(f); f->arm_buff_lasts[k] = f->arm[k].cap; }
     for (int side = 0; side < 2; side++) {
         Camp *c = &f->camp[side];
@@ -1109,7 +1189,7 @@ static void load(Fight *f) {
         c->nopen = taille(f, 5000); c->opening = grab(f, c->nopen, sizeof(Opening)); c->window = grab(f, c->nopen, sizeof(Window));
         for (int k = 0; k < c->nopen; k++) { Opening *o = &c->opening[k]; o->when = lire(f); o->lasts = lire(f); o->giver = entier(f); o->speed = lire(f); o->delay = lire(f); o->n = places(f, o->holder); }
     }
-    f->nstack = taille(f, 2000); f->nlayers = taille(f, 500); int marks = taille(f, 500), slots = taille(f, 100), turns = taille(f, 1000), counters = taille(f, 1000);
+    f->nstack = taille(f, 2000); f->nlayers = taille(f, 500); int marks = taille(f, 500), slots = f->nslot = taille(f, 100), turns = taille(f, 1000), counters = taille(f, 1000);
     f->stacks = grab(f, f->nstack * SLOTS * 32, sizeof(double)); f->layers = grab(f, f->nlayers * SLOTS * 32, sizeof(int)); f->nlayer = grab(f, f->nlayers * SLOTS, sizeof(int));
     f->mark_layers = grab(f, marks * SLOTS, sizeof(double)); f->charges = grab(f, slots * SLOTS, sizeof(Charges)); f->turns = grab(f, turns, sizeof(int)); f->counters = grab(f, counters, sizeof(int));
     f->nmark = taille(f, 500); f->marks = grab(f, f->nmark, sizeof(Mark)); for (int k = 0; k < f->nmark; k++) f->marks[k] = marker(f);
@@ -1122,9 +1202,9 @@ static void load(Fight *f) {
     f->nskill = taille(f, 1000); f->skill = grab(f, f->nskill, sizeof(Skill));
     for (int k = 0; k < f->nskill && !f->bad; k++) {
         Skill *s = &f->skill[k];
-        double *d[] = {&s->id, &s->gap, &s->speed, &s->delay, &s->base, &s->rank, &s->stun_chance, &s->stun_lasts, &s->gain, &s->dot_share, &s->dot_every, &s->dot_lasts, &s->taunt_lasts, &s->mean, &s->quick};
+        double *d[] = {&s->id, &s->gap, &s->speed, &s->delay, &s->base, &s->rank, &s->stun_chance, &s->stun_lasts, &s->gain, &s->dot_share, &s->dot_every, &s->dot_lasts, &s->taunt_lasts, &s->mean, &s->quick, &s->heavy, &s->roof, &s->dispel_delay, &s->breaks, &s->ward_lasts};
         int *w[] = {&s->caster, &s->normal, &s->energy, &s->rule, &s->place, &s->other, &s->wide, &s->cast, &s->count, &s->silent, &s->shells, &s->resettable, &s->stun, &s->early, &s->disturbs, &s->needle, &s->charge,
-                    &s->echo, &s->blast, &s->twice, &s->planes, &s->dot, &s->dot_slot, &s->dot_cap, &s->grant, &s->everyone, &s->salvo, &s->basic, &s->aim, &s->aplace, &s->aother, &s->awide, &s->legacy, &s->taunt, &s->taunt_count, &s->taunt_front, &s->tactic, &s->mark};
+                    &s->echo, &s->blast, &s->twice, &s->planes, &s->dot, &s->dot_slot, &s->dot_cap, &s->grant, &s->everyone, &s->salvo, &s->basic, &s->aim, &s->aplace, &s->aother, &s->awide, &s->legacy, &s->taunt, &s->taunt_count, &s->taunt_front, &s->tactic, &s->mark, &s->bounce, &s->dispel, &s->dispel_step, &s->dispel_most, &s->ward};
         for (size_t j = 0; j < sizeof d / sizeof *d; j++) *d[j] = lire(f);
         for (size_t j = 0; j < sizeof w / sizeof *w; j++) *w[j] = entier(f);
         if (s->dot && (s->dot_cap > 64 || s->dot_every <= 0)) f->bad = 10;
@@ -1133,7 +1213,7 @@ static void load(Fight *f) {
         s->nself = taille(f, 64); s->self = grab(f, s->nself, sizeof(Layer)); for (int j = 0; j < s->nself; j++) s->self[j] = layer(f);
         s->ncast = taille(f, 64); s->on_cast = grab(f, s->ncast, sizeof(Every)); for (int j = 0; j < s->ncast; j++) { s->on_cast[j].every = entier(f); s->on_cast[j].apply = entier(f); }
         s->nnormal = taille(f, 64); s->on_normal = grab(f, s->nnormal, sizeof(Every)); for (int j = 0; j < s->nnormal; j++) { Every *e = &s->on_normal[j]; e->every = entier(f); e->apply = entier(f); e->counter = entier(f); }
-        s->nfollow = taille(f, 64); s->follow = grab(f, s->nfollow, sizeof(Follow)); for (int j = 0; j < s->nfollow; j++) { Follow *w2 = &s->follow[j]; w2->skill = entier(f); w2->coef = lire(f); w2->magic = entier(f); w2->worn = entier(f); }
+        s->nfollow = taille(f, 64); s->follow = grab(f, s->nfollow, sizeof(Follow)); for (int j = 0; j < s->nfollow; j++) { Follow *w2 = &s->follow[j]; w2->skill = entier(f); w2->coef = lire(f); w2->magic = entier(f); w2->worn = entier(f); w2->every = entier(f); w2->delay = lire(f); w2->needs = lire(f); w2->wide = entier(f); if (w2->every < 1) f->bad = 10; }
     }
     f->ncast = taille(f, 1000); f->queue = grab(f, f->ncast, sizeof(Cast));
     for (int k = 0; k < f->ncast; k++) { Cast *q = &f->queue[k]; q->when = lire(f); q->skill = entier(f); q->coef = lire(f); q->magic = entier(f); q->period = lire(f); }

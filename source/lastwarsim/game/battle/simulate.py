@@ -159,6 +159,27 @@ def embedded_damage(row, level):
 def harmless(row):
     lines = [ct.table('lw_hero_skill_effect_pvp').get(str(i)) for i in row.get('effect_pvp') or []]
     return any(lines) and (not any((e and e.get('pvp_bullet') for e in lines))) and (embedded_damage(row, 1)[1] is None)
+
+def rebounds(row):
+    return int(str(row['desc_para']).split('|')[0].split(',')[1]) - 1 if str(row.get('id')).startswith(rules.LIGHTNING) and len(str(row['id'])) == 7 else 0
+
+def dispels(row):
+    if not str(row.get('id')).startswith('5014'):
+        return (0, 0, 0, 0.0)
+    line = next((e for e in (ct.table('lw_hero_skill_effect_pvp').get(str(i)) or {} for i in row.get('effect_pvp') or []) if str(e.get('pvp_actionType')) == '6'), None)
+    if not line:
+        return (0, 0, 0, 0.0)
+    step, most = (int(p.split(',')[1]) for p in str(ct.table('lw_hero_skill')['501480']['desc_para']).split('|')) if str(row['id']).startswith('50146') else (0, 0)
+    return (int(str(row['desc_para']).split('|')[1].split(',')[1]), step, most, float(line.get('damage_delay') or 0))
+
+def given(skill_id):
+    row = ct.table('lw_hero_skill').get(str(skill_id)) or {}
+    lines = (ct.table('lw_hero_skill_effect_pvp').get(str(i)) or {} for i in row.get('effect_pvp') or [])
+    return {b for text in (row.get('buff'), *(e.get('pvp_buff_ID') for e in lines)) for b in str(text or '').split('|') if b.isdigit() and b != '0'}
+
+def clearable(buff_id):
+    row = ct.table('lw_buff').get(str(buff_id)) or {}
+    return str(buff_id).startswith('50') and str(row.get('type')) == '1' and (str(row.get('is_debuff')) != '1')
 _schedules, _supports = (ct.Kept(), ct.Kept())
 
 def schedule(unit, skills, bullets):
@@ -174,7 +195,7 @@ def _schedule(unit, magic, skills, bullets):
         row = skills.get(str(skill_id))
         if not row or (fm.FORMULA == 'pvp' and str(row.get('pvp_triggerType') or '0') not in ('0', 'None')):
             continue
-        if fm.FORMULA == 'pvp' and harmless(row):
+        if (fm.FORMULA == 'pvp' or len(str(skill_id)) == 7) and harmless(row) or (str(skill_id).startswith(rules.FLIGHT) and len(str(skill_id)) == 7):
             continue
         coefficient = monster_lord_coefficient(row, level) if int(skill_id) >= rules.MONSTER_LORD and lord_group(row) == '800000' else ct.skill_coefficient(row, level)
         if not coefficient:
@@ -194,6 +215,8 @@ def _schedule(unit, magic, skills, bullets):
             first = 0.0 if fm.FORMULA == 'codeboss' and str(skill_id) in rules.BOSS_NORMAL else period
             if str(row.get('is_normal_attack')) == '1' and float(row.get('pre_cd') or 0):
                 first = period * float(row['pre_cd']) / float(row['attack_interval'])
+            if len(str(skill_id)) == 7 and float(row.get('attack_interval') or 0) >= rules.ONCE_MS:
+                period = 1000000000.0
             out.append((first, period, int(skill_id), coefficient, magic, str(row.get('is_normal_attack')) == '1'))
             out[-1] += (shots(row, bullets),)
     return out
@@ -352,7 +375,8 @@ def _hero_buffs(casters, units, types, attacks, skills, end):
                     out.append((0.0, caster, 502260, [('75971', float(part[1]) + float(part[2]) * level)], 10 ** 9, camp_slots(caster)))
             if str(skill_id) in ('500861', rules.MARSHALL_ARM):
                 continue
-            if not row or str(row.get('actionType')) != '2' or (not row.get('buff')) or (str(row.get('is_normal_attack')) == '1') or (players and str(row.get('pvp_triggerType') or '0') not in ('0', '6', 'None')):
+            awakened = row and len(str(skill_id)) == 7 and str(skill_id).startswith('50') and harmless(row)
+            if not row or (str(row.get('actionType')) != '2' and (not awakened)) or (not (row.get('buff') or awakened)) or (str(row.get('is_normal_attack')) == '1') or (players and str(row.get('pvp_triggerType') or '0') not in ('0', '6', 'None')):
                 continue
             period = (float(row.get('pre_cd') or 0) or (float(row.get('attack_interval') or 0) if caster in LORDS else 0.0)) / (1 + cd)
             if str(row.get('triggerType')) == '6' and row.get('triggerParam') and (not float(row.get('pre_cd') or 0)):
@@ -369,13 +393,16 @@ def _hero_buffs(casters, units, types, attacks, skills, end):
                 kind = str(effect_part(effect, 'target_type', number)) if from_table and effect.get('target_type') else kinds[number] if number < len(kinds) else kinds[0]
                 troop = troops[number] if number < len(troops) and troops[number] != '0' else ''
                 buff = buff_table.get(buff_id)
-                stance = kind == '3' and fm.FORMULA != 'codeboss' and buff and (str(buff.get('type')) == '12' and str(buff.get('sub_type')) == '5' or (str(buff.get('type')) == '1' and ',' in str(buff['para'])))
+                stance = kind == '3' and fm.FORMULA != 'codeboss' and buff and (awakened and str(buff.get('type')) == '1' or (str(buff.get('type')) == '12' and str(buff.get('sub_type')) == '5') or (str(buff.get('type')) == '1' and ',' in str(buff['para'])))
                 if not stance and (not buff or str(buff.get('type')) != '1') or buff_id in ('501740', '800040', '800041', '800042', '800043', '800044', '800045', '800046'):
                     continue
                 if stance:
                     parts = [p.split(';') for p in str(buff['para']).split(',')]
                     stats = [(SHELLS + parts[0][0], float(parts[0][1]))] if str(buff['type']) == '12' else [(p[0], float(p[1]) + float(p[2]) * level) for p in parts]
                     when, lasts = (period, buff_lasts(buff, level))
+                    if awakened:
+                        crew = min(sum((types.get(i) == '3' for i in camp_slots(caster) if i in units and i not in LORDS)), int(buff.get('max_level') or 1))
+                        stats, period = ([(name, value * crew) for name, value in stats], 1000000000.0)
                     while period > 0 and when <= end:
                         out.append((when + 0.001, caster, int(buff_id), stats, when + 0.001 + lasts, (caster,)))
                         when += period
@@ -656,6 +683,7 @@ class Combat:
         self.normal_info = {}
         self.end = limit or ((data.get('summary') or {}).get('ext') or {}).get('totalTime') or 10 ** 9
         self.horizon = min(self.end, rules.HORIZON_MS)
+        self.heavy = {}
         self._schedule_skills()
         self.summons = self._pebbles()
         self.layered = {i for i, unit in units.items() if any((next(iter((CATALOG['skills'].get(str(k)) or {}).get('effects', {}).values()), {}).get('pvp_cast_count_buff') for k in unit.get('skillLevels') or {}))}
@@ -707,7 +735,7 @@ class Combat:
                         stat = unit.get('stat') or {}
                         magic = (stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0)
                         if str(row.get('pvp_triggerType')) == '6':
-                            self.followers[i, int(base)].append((int(skill_id), coefficient, magic))
+                            self.followers[i, int(base)].append((int(skill_id), coefficient, magic, 1, rules.FOLLOW_UP_DELAY_MS, 0, False))
                         elif float(row.get('attack_interval') or 0):
                             self.shot_info[i, int(skill_id)], self.normal_of[i, int(skill_id)] = (shots(row, self.bullets), False)
                             heapq.heappush(self.queue, (self._turn(i, skill_id), i, int(skill_id), coefficient, magic, float(row['attack_interval'])))
@@ -717,6 +745,30 @@ class Combat:
                 if normal:
                     self.normal_info.setdefault(i, (skill_id, coefficient, magic))
                 heapq.heappush(self.queue, (first + self._turn(i, skill_id), i, skill_id, coefficient, magic, period))
+            if self.plays(i):
+                self._shells_and_flight(i, unit)
+
+    def _shells_and_flight(self, i, unit):
+        levels, stat = (unit.get('skillLevels') or {}, unit.get('stat') or {})
+        magic = (stat.get('magicDamage') or 0) > (stat.get('physicalDamage') or 0)
+        for skill_id, level in levels.items():
+            row = self.skills.get(str(skill_id)) or {}
+            if str(skill_id) in rules.HEAVY_ROOF and fm.FORMULA != 'codeboss':
+                base = next((s for s in levels if str((self.skills.get(str(s)) or {}).get('group')) == str(row['triggerParam'])), None)
+                parts = str((self.skills.get(str(base)) or {}).get('desc_para') or '').split('|')
+                if base and parts[-1].startswith('7,'):
+                    every = int([p for p in parts if p.startswith('10,')][-1].split(',')[1]) if str(self.skills[str(base)].get('is_normal_attack')) == '1' else 1
+                    self.heavy[i, int(skill_id)] = (float(parts[-1].split(',')[1]), rules.HEAVY_ROOF[str(skill_id)])
+                    self.followers[i, int(base)].append((int(skill_id), 1.0, magic, every, 0.0, 0, False))
+            elif str(skill_id).startswith(rules.FLIGHT) and len(str(skill_id)) == 7:
+                base = next((s for s in levels if str((self.skills.get(str(s)) or {}).get('is_normal_attack')) == '1'), None)
+                boost = next((int(b) for s in levels if str(s).startswith(rules.FLIGHT_BOOST) and len(str(s)) == 7 for b in given(s) if clearable(b)), None)
+                if base and boost:
+                    self.followers[i, int(base)].append((int(skill_id), ct.skill_coefficient(row, level), magic, 1, 0.0, boost, False))
+            elif str(skill_id) == rules.EM_CHARGE and fm.FORMULA != 'codeboss':
+                base = next((s for s in levels if str((self.skills.get(str(s)) or {}).get('is_normal_attack')) == '1'), None)
+                if base:
+                    self.followers[i, int(base)].append((int(skill_id), float(str(row['desc_para']).split('|')[1].split(',')[1]), magic, int(ct.table('lw_buff')['501050']['max_level']), 0.0, 0, True))
 
     def _pebbles(self):
         out = []
@@ -888,7 +940,7 @@ class Combat:
     def _posed(skill_id, row):
         effects = [e for e in (ct.table('lw_hero_skill_effect_pvp').get(i) for i in effect_ids(skill_id, row)) if e]
         posed = {b for e in effects for b in str(e.get('pvp_buff_ID') or '').split('|')}
-        return [b for b in str(row.get('buff') or '').split('|') if not effects or b in posed]
+        return sorted(posed - {''}) if str(skill_id) in rules.HEAVY_ROOF else [b for b in str(row.get('buff') or '').split('|') if not effects or b in posed]
 
     def _self_specs(self, caster, skill_id, level):
         key = (caster, skill_id)
@@ -922,7 +974,7 @@ class Combat:
         key = (caster, skill_id)
         if key not in self.dot_cache:
             self.dot_cache[key] = None
-            for buff_id in str((self.skills.get(str(skill_id)) or {}).get('buff') or '').split('|'):
+            for buff_id in sorted(given(skill_id)) if len(str(skill_id)) == 7 else str((self.skills.get(str(skill_id)) or {}).get('buff') or '').split('|'):
                 row = self.buff_rows.get(buff_id)
                 if row and str(row.get('type')) == '2' and (str(row.get('para')).count(';') >= 3):
                     para = str(row['para']).split(';')
