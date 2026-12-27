@@ -288,7 +288,7 @@ static int terms(Fight *f, int caster, int target, int magic, double now, double
     const double *a = totals(f, caster, now), *b = totals(f, target, now);
     int one = magic ? 1 : 0;
     double up = o->up + a[ATT_UP] - (lord(caster) ? 0.0 : a[ATT_DOWN]);
-    *attack = (o->scaled * up + o->flat) * o->share;
+    *attack = ((o->scaled + f->base50007[caster] * (lord(caster) ? 0.0 : a[ATT_BASE])) * up + o->flat) * o->share;      /* Carlie's second strike and Pebble: 15% of the hero's base Attack less. Wiki: Heroes.md#carlie, Formulas.md#1-attack */
     up = t->up + b[DEF_UP] - (lord(target) ? 0.0 : b[DEF_DOWN]);
     *defence = (t->scaled * up + t->flat) * t->share;
     double bonus = o->bonus + a[DMG] + a[DMG1 + one] - (o->less + a[LESS]) - (o->less1 + a[LESS1 + one]);
@@ -309,7 +309,7 @@ static double report(Fight *f, int caster, int target, double coef, int one, dou
     Pve *o = &f->pve[caster], *t = &f->pve[target]; int m = f->type[caster], v = f->type[target];
     if (!o->att_ok) return 0.0;
     const double *a = totals(f, caster, now), *b = totals(f, target, now);
-    double attack = o->base * (o->form + a[ATT_UP] - (caster == 13 ? 0.0 : a[ATT_DOWN])) + o->flat;
+    double attack = (o->base + f->base50007[caster] * (caster == 13 ? 0.0 : a[ATT_BASE])) * (o->form + a[ATT_UP] - (caster == 13 ? 0.0 : a[ATT_DOWN])) + o->flat;
     attack *= o->share * part;
     double defence = t->def * (1 + b[DEF_UP] - b[DEF_DOWN]);
     double bonus = o->bonus[one] + a[DMG] + a[DMG1 + one] - (o->less + a[LESS]) - (o->less1[one] + a[LESS1 + one]) - o->ignored;
@@ -364,7 +364,7 @@ static double might(Fight *f, int caster, int target, int magic, double now) {
     double attack, defence, rest; const double *a = totals(f, caster, now); Pve *o = &f->pve[caster];
     if (f->rules == PVP) return terms(f, caster, target, magic, now, &attack, &defence, &rest) ? attack : 0.0;
     if (!mine(caster)) return f->base50007[caster] * (o->m_att + a[ATT_BASE]) * (o->m_form + a[ATT_UP] - a[ATT_DOWN]);
-    return (o->base * (o->form + a[ATT_UP] - a[ATT_DOWN]) + o->flat) * o->share;
+    return ((o->base + f->base50007[caster] * a[ATT_BASE]) * (o->form + a[ATT_UP] - a[ATT_DOWN]) + o->flat) * o->share;
 }
 static double armour(Fight *f, int caster, int unit, double now) { double a, d, r; return terms(f, caster, unit, 0, now, &a, &d, &r) ? d : 0.0; }
 
