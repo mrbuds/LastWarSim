@@ -28,11 +28,11 @@ TYPE_SUFFIX = {'tank': ('53', '66'), 'missile': ('54', '67'), 'air': ('55', '68'
 
 def reinforced(content):
     owner, defender = (content.get('ext.battlePointOwnerUid'), content.get('ext.defenderUid'))
-    return content.get('ext.battleType') in (9, None) and bool(owner and defender) and (str(owner) != str(defender))
+    return content.get('ext.battleType') in (9, None, 0) and bool(owner and defender) and (str(owner) != str(defender))
 
 def battle_type(content):
     kind = content.get('ext.battleType')
-    return BASE if kind is None and content.get('ext.battlePointOwnerUid') else kind
+    return BASE if kind in (None, 0) and content.get('ext.battlePointOwnerUid') else kind
 
 def local(content):
     return (*(bool(content.get(k)) for k in AWAY), content.get(ACTIVE_GARRISON, True))

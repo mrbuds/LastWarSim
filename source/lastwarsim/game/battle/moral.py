@@ -80,11 +80,12 @@ def boss_morale(units, enemy_level):
 def morale_ratio(units, enemy_level=245.0, cards=True):
     side = sides(units, LF_OURS, enemy_level, cards)
     return side[False][2] / max(side[True][2], 1.0)
+PENALTY_CARD = '42002'
 
 def start_share(units):
     out = {}
     for index, unit in units.items():
         capacity, count = (stat_of(unit, '50079'), float(unit.get('maxSoldierCount') or 0))
         if (int(index) <= 5 or (6 <= int(index) <= 10 and _has(unit, '50015'))) and capacity and count:
-            out[int(index)] = min(count / capacity, 1.0)
+            out[int(index)] = 1.0 - max(1.0 - count / capacity, 0.0) * (1.0 - stat_of(unit, PENALTY_CARD, 0))
     return out

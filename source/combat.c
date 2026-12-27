@@ -72,7 +72,7 @@ typedef struct {
     Opening *opening; Window *window;
 } Camp;
 /* One unit's fixed stats between players, for physical [0] and energy [1] damage. Wiki: Formulas.md#1-attack, Formulas.md#2-defense
- *   Attack or Defense = share x (scaled x (up + battle buffs) + flat): `share` = troops sent / capacity, `up` = 1 + lineup bonus, `flat` = exclusive weapon and Overlord.
+ *   Attack or Defense = share x (scaled x (up + battle buffs) + flat): `share` = troops sent / capacity (a tactics card can cancel part of what is missing), `up` = 1 + lineup bonus, `flat` = exclusive weapon and Overlord.
  *   Ours: bonus - less - less1 = damage bonuses (Formulas.md#5-damage-bonuses); softened, counter = m and g of Formulas.md#7-type-counter.
  *   Theirs: cut, cut1 = reductions; more, more1 = increased damage taken; res, res1 = gear resistance; shield, by_type = the dividing "Damage Reduction" (Formulas.md#6-reductions); held = counter resistance. */
 typedef struct { double flat, scaled, up, share, unit, bonus, less, less1, softened, counter; int ok; } Ours;
