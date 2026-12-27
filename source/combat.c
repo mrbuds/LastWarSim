@@ -319,7 +319,8 @@ static double report(Fight *f, int caster, int target, double coef, int one, dou
     if (m && v) { if (BEATEN_BY[m] == v) out *= 0.8 + o->held; else if (BEATEN_BY[v] == m) out *= 1.0 + o->counter; }
     return out;
 }
-/* A monster (or its drone, `with` = its Attack) on one of our units. Reductions "from monsters" (v_cut3, v_cut6) only count here.
+/* A monster (or its drone, `with` = its Attack) on one of our units. Reductions "from monsters" (v_cut3, v_cut6) only count here,
+ * and in hero trials, where natif/__init__.py adds the first one to the plain reduction. Wiki: PvP.md#what-changes-in-pvp
  * Wiki: Formulas.md#4-base-hit, Formulas.md#6-reductions */
 static double monster(Fight *f, int caster, int target, double with, double coef, int one, double part, double now) {
     static const Pve nobody;

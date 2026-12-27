@@ -5,6 +5,8 @@ REINFORCED = 'renfort'
 GARRISON = '94043'
 BASE, BASE_REINFORCED = ('base', 'base_renfort')
 ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',)), 14: (('72',), ('73',)), BASE: (('72', '59', '61'), ('73', '52')), BASE_REINFORCED: (('72', '59', '61'), ('73', '58'))}
+TRIAL = 53
+ROLE_RATES[TRIAL] = ROLE_RATES[11]
 CAMP_RATES = {8: ('75350', '75351'), **dict.fromkeys((BASE, BASE_REINFORCED), (None, GARRISON))}
 TRAIN, TRAIN_RATE = (14, {'751': 1.0, '752': 2.0})
 ZONE_ATTACK = {kind: ('75170', '75976') for kind in (9, REINFORCED, 10, 20)}
@@ -33,6 +35,9 @@ def reinforced(content):
 def battle_type(content):
     kind = content.get('ext.battleType')
     return BASE if kind in (None, 0) and content.get('ext.battlePointOwnerUid') else kind
+
+def content_of(data):
+    return data.get('content') or {'ext.battleType': ((data.get('summary') or {}).get('ext') or {}).get('battleType')}
 
 def local(content):
     return (*(bool(content.get(k)) for k in AWAY), content.get(ACTIVE_GARRISON, True))
@@ -107,7 +112,7 @@ def _defence_fixed(buffs, victim, target, foe, magic):
                 flat = get('51101', 0.0) + get('52025', 0.0)
                 scaled = victim['50017'] - flat + (1 + get('50078', 0.0)) * victim['50070'] + _rate(victim, '752', target, foe) * victim['50009'] - get('50018', 0.0)
             by_type = fm._BY_TYPE[foe][2] if foe in fm._BY_TYPE else None
-            found = (flat, scaled, 1 + get('75260', 0.0), fm.SOLDIER_SHARE.get(target, 1.0), get('50009', 0.0), get('76050', 0.0), get('76052' if magic else '76051', 0.0), get('76100', 0.0), get('76102' if magic else '76101', 0.0), get('76057', 0.0), get('76059' if magic else '76058', 0.0), get('76150', 0.0), by_type, get(by_type, 0.0) if by_type else 0.0, get('50152', 0.0), cb.COUNTERED_BY.get(foe))
+            found = (flat, scaled, 1 + get('75260', 0.0), fm.SOLDIER_SHARE.get(target, 1.0), get('50009', 0.0), get('76050', 0.0) + (get('76053', 0.0) if CONTEXT == TRIAL and (not fm.enemy_slot(target)) else 0.0), get('76052' if magic else '76051', 0.0), get('76100', 0.0), get('76102' if magic else '76101', 0.0), get('76057', 0.0), get('76059' if magic else '76058', 0.0), get('76150', 0.0), by_type, get(by_type, 0.0) if by_type else 0.0, get('50152', 0.0), cb.COUNTERED_BY.get(foe))
         known = buffs.fixed[key] = (victim, found)
     return known[1]
 
