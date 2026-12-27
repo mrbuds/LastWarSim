@@ -824,16 +824,11 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     val *= ratio;
     if (by) f->slot[caster].fresh = 0;
     double burning = plain, share = 1.0;
-    if (!f->both) {
-        if (normal) { val *= 1 - b[AUTO]; plain *= 1 - b[AUTO]; }
-        if (!mine(caster) && normal) {
-            val *= 1 + a[NORMALS];
-            if (n >= 0 && f->nguard[target]) { val *= f->guard[target][0]; memmove(f->guard[target], f->guard[target] + 1, --f->nguard[target] * sizeof(double)); }
-        } else if (normal && n >= 0) { share = 1 + a[NORMALS]; normal_done(f, s, clock, 0); }
-    } else if (normal || n < 0) share = (1 + (n < 0 ? a[COUNTERS] : a[NORMALS])) * (1 - b[AUTO]);
-    if (f->both && normal && n >= 0) {
-        if (f->nguard[target]) { share *= f->guard[target][0]; memmove(f->guard[target], f->guard[target] + 1, --f->nguard[target] * sizeof(double)); }
-        normal_done(f, s, clock, 0);
+    /* Auto attacks and counterattacks: the attacker's own bonus or malus and what the target takes more or less from them add up. Wiki: Formulas.md#auto-attacks-and-counterattacks */
+    if (normal || n < 0) share = 1 + (n < 0 ? a[COUNTERS] : a[NORMALS]) - b[AUTO];
+    if (normal && n >= 0) {
+        if ((f->both || !mine(caster)) && f->nguard[target]) { share *= f->guard[target][0]; memmove(f->guard[target], f->guard[target] + 1, --f->nguard[target] * sizeof(double)); }
+        if (f->both || mine(caster)) normal_done(f, s, clock, 0);
     }
     val *= share; plain *= share;
     if (s->needle && chance(f, s, f->distract)) f->disturbed[target] = clock + f->disturb_hit;
@@ -899,9 +894,8 @@ static void counter(Fight *f, int hero, int attacker) {
     if (!open || f->dead[hero] || f->dead[attacker] || blocks(f, hero, 0, clock)) return;
     Skill *s = &f->skill[f->normal[hero]];
     f->last_counter[hero] = clock;
-    double bonus = f->both ? 1.0 : 1.0 + total(f, hero, COUNTERS, clock);
     for (int k = 0, shots = 1 + (int)total(f, hero, s->shells, clock); k < shots; k++)
-        deliver(f, clock, s, attacker, f->normal_coef[hero] * c->ratio * bonus, f->normal_magic[hero], clock + flight(f, hero, attacker, 20.0), -1);
+        deliver(f, clock, s, attacker, f->normal_coef[hero] * c->ratio, f->normal_magic[hero], clock + flight(f, hero, attacker, 20.0), -1);
     if (++c->counters < f->breaker_every) return;
     c->counters = 0;
     int foes[8], n = alive(f, !mine(hero), foes);
