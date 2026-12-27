@@ -8,7 +8,7 @@ CAMP_BONUS = {'1': '75957', '2': '75958', '3': '75959'}
 def skill_coefficient(row, level):
     if str(row.get('id')) in SERVER_RATE and row.get('bullet_damage_rate'):
         base, gain = SERVER_RATE[str(row['id'])]
-        return (base + gain * level) * float(row.get('damage_ratio') or 1)
+        return (base + gain * level) * float(row.get('damage_ratio') or 1) / shared(row)
     if str(row.get('id')) in TEXT_COEFFICIENT:
         from .journal import table
         source, part = TEXT_COEFFICIENT[str(row['id'])]
