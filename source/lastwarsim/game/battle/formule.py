@@ -1,4 +1,5 @@
 import collections
+import functools
 from .journal import effect_of, enemy_slot, targets_of
 from .regles import SERVER_RATE, TEXT_COEFFICIENT
 K1 = 2.5
@@ -61,6 +62,12 @@ def _max_layers(buff_id):
             _LAYERS[buff_id] = 1
     return _LAYERS[buff_id]
 
+@functools.lru_cache(maxsize=None)
+def _raised_by(buff_id):
+    from .journal import table
+    more_id, _, more = str((table('lw_buff').get(str(buff_id)) or {}).get('max_level_buff') or '').partition(';')
+    return (more_id, int(more or 0))
+
 def _dies_with_caster(buff_id):
     from .journal import table
     return str((table('lw_buff').get(str(buff_id)) or {}).get('death_remove') or '0') == '1'
@@ -110,7 +117,7 @@ class Buffs:
                 slot = self.active[int(target['index'])]
                 name = (buff['buffId'], action['casterIndex'])
                 if buff.get('remove'):
-                    held = [k for k in slot if k[:2] == name]
+                    held = [k for k in slot if k[:2] == name] or [k for k in slot if k[0] == buff['buffId']]
                     for key in held[-1:] if _max_layers(buff['buffId']) > 1 else held:
                         slot.pop(key)
                     continue
@@ -120,6 +127,9 @@ class Buffs:
                 layers = _max_layers(buff['buffId'])
                 if layers > 1:
                     now = action.get('time', 0)
+                    more_id, more = _raised_by(buff['buffId'])
+                    if more and any((str(k[0]) == more_id and v[1] > now for k, v in slot.items())):
+                        layers += more
                     taken = {k[2] for k, v in slot.items() if len(k) == 3 and k[:2] == name and (v[1] > now)}
                     index = next((i for i in range(layers) if i not in taken), 0)
                     name = name + (index,)
