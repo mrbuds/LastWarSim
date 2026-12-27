@@ -8,12 +8,12 @@ from pathlib import Path
 from ..journal import Kept as _Kept
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
-FORMAT = 7
+FORMAT = 8
 RULE = {'pvp': 0, 'saison': 1, 'codeboss': 2}
 STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056')
 SOLDIERS = ('50066', '50068', '50070')
 CHANGING = {'maxHp', 'hpBeforeStart', 'initHp', 'maxSoldierCount', 'red', 'black', 'source', 'entamee'}
-ROW, HEAD = (9, 25)
+ROW, HEAD = (9, 27)
 SHEETS = 400
 TYPES = {'tank': 1, 'missile': 2, 'air': 3}
 
@@ -224,7 +224,7 @@ def _refresh(sheet, data, monster_id, units, factors, settings, rng):
         if len(block) != length:
             raise ValueError('fiche %d' % i)
         values[at + 3], values[at + 4], values[at + 5] = mults[i]
-        values[at + HEAD - 2], values[at + HEAD - 1] = morales[i]
+        values[at + HEAD - 4], values[at + HEAD - 3] = morales[i]
         values[at + 8:at + 11], values[at + HEAD:at + HEAD + length] = (life, block)
     values[sheet.power] = fm.POWER
     if sheet.grants:
@@ -331,10 +331,11 @@ def pack(c):
                 grant = int(float(parts[1].split(',')[1]))
             if len(str(skill_id)) == 7:
                 grant = int(flying.get('pvp_buff_level') or 1)
+        salvo = sim.per_layer(row) if shot and (not legacy) else (0, 0.0)
         ward = rules.TESLA_BARRIER[2] if normal and c.plays(who) and (fm.FORMULA != 'codeboss') and (rules.TESLA_BARRIER[0] in (units[who].get('skillLevels') or {})) else 0
         dispel = sim.dispels(row) if c.plays(who) and (not legacy) else (0, 0, 0, 0.0)
         place = rule[1] if rule else '0'
-        skills = [skill_id, shot[2] if shot else 0.0, float(flying.get('horizontal_speed') or 0), float(flying.get('damage_delay') or 0), c.effects[who].get('75650' if normal else '75750', 0.0), c._turn(who, skill_id) if row else 0.0, stun[0], stun[1], charge[1] if charge else 0.0, *(dot[1:4] if dot else (0.0, 0.0, 0.0)), taunt[1] if taunt else 0.0, mean if abs(mean - round(mean)) > 0.1 else 0.0, rules.BOSS_SHOTS.get(str(skill_id), 1.0), *c.heavy.get(key, (0.0, 0.0)), dispel[3], 0.0 if fm.FORMULA == 'codeboss' or not str(skill_id).startswith(rules.SHATTER) else float(str(flying.get('damage_to_shield') or '0').split(';')[0]), rules.TESLA_BARRIER[1] if ward else 0.0, who, normal, bool(c._energy(skill_id)), bool(rule), int(place) if place in ('0', '4', '5', '6', '9', '10', '12', '14') else 3, 2 if rule and rule[2] == '2' else 6 if rule and rule[2] == '6' and (str(rule[0].get('pvp_other_condition_para')) == '50015') else 11 if key in c.heavy else 0, rule[3] if rule else 1, int(rule[0].get('pvp_cast_count') or 1) if rule else 1, shot[0] if shot else 1, silent, _Ref(('shell', sim.SHELLS + str(row.get('group')))), str(skill_id)[-2:-1] == '5' and (not normal), key in k.stuns, stun[2], stun[3], skill_id == controles.NEEDLE and c.plays(who), _Ref(('slot', charge[0])) if charge else -1, bool(dot and c._owns_buff(who, rules.ECHO_BUFF)), who in c.layered and (not normal) and ('500960' in (units[who].get('skillLevels') or {})), bool(str(row.get('is_normal_attack')) == '1' and int(flying.get('damage_delay') or 0)), c.camp_of[who].types['3'] if 'pour chaque héros Avion' in c._text(skill_id) else -1, bool(dot), _Ref(('slot', dot[0])) if dot else 0, dot[4] if dot else 0, grant, bool(shot and shot[1]), bool(legacy and shot and c._salvo(skill_id)), str(row.get('is_normal_attack')) == '1', bool(aims), int(spot[0]) if spot[0] in ('3', '4', '9', '10', '14') else 0, 2 if spot[1] == '2' else 0, int(aims.get('pvp_pos_num') or 1) if aims else 1, legacy, bool(taunt), taunt[0] if taunt else 0, taunt[2] if taunt else 0, marked(c.tactic_marks.get(key)), marked(c.marks.get(key)), sim.rebounds(row) if shot and (not legacy) else 0, *dispel[:3], ward]
+        skills = [skill_id, shot[2] if shot else 0.0, float(flying.get('horizontal_speed') or 0), float(flying.get('damage_delay') or 0), c.effects[who].get('75650' if normal else '75750', 0.0), c._turn(who, skill_id) if row else 0.0, stun[0], stun[1], charge[1] if charge else 0.0, *(dot[1:4] if dot else (0.0, 0.0, 0.0)), taunt[1] if taunt else 0.0, mean if abs(mean - round(mean)) > 0.1 else 0.0, rules.BOSS_SHOTS.get(str(skill_id), 1.0), *c.heavy.get(key, (0.0, 0.0)), dispel[3], 0.0 if fm.FORMULA == 'codeboss' or not str(skill_id).startswith(rules.SHATTER) else float(str(flying.get('damage_to_shield') or '0').split(';')[0]), rules.TESLA_BARRIER[1] if ward else 0.0, salvo[1], who, normal, bool(c._energy(skill_id)), bool(rule), int(place) if place in ('0', '4', '5', '6', '9', '10', '12', '14') else 3, 2 if rule and rule[2] == '2' else 6 if rule and rule[2] == '6' and (str(rule[0].get('pvp_other_condition_para')) == '50015') else 11 if key in c.heavy else 0, rule[3] if rule else 1, int(rule[0].get('pvp_cast_count') or 1) if rule else 1, shot[0] if shot else 1, silent, _Ref(('shell', sim.SHELLS + str(row.get('group')))), str(skill_id)[-2:-1] == '5' and (not normal), key in k.stuns, stun[2], stun[3], skill_id == controles.NEEDLE and c.plays(who), _Ref(('slot', charge[0])) if charge else -1, bool(dot and c._owns_buff(who, rules.ECHO_BUFF)), who in c.layered and (not normal) and ('500960' in (units[who].get('skillLevels') or {})), bool(str(row.get('is_normal_attack')) == '1' and int(flying.get('damage_delay') or 0)), c.camp_of[who].types['3'] if 'pour chaque héros Avion' in c._text(skill_id) else -1, bool(dot), _Ref(('slot', dot[0])) if dot else 0, dot[4] if dot else 0, grant, bool(shot and shot[1]), bool(legacy and shot and c._salvo(skill_id)), str(row.get('is_normal_attack')) == '1', bool(aims), int(spot[0]) if spot[0] in ('3', '4', '9', '10', '14') else 0, 2 if spot[1] == '2' else 0, int(aims.get('pvp_pos_num') or 1) if aims else 1, legacy, bool(taunt), taunt[0] if taunt else 0, taunt[2] if taunt else 0, marked(c.tactic_marks.get(key)), marked(c.marks.get(key)), sim.rebounds(row) if shot and (not legacy) else 0, *dispel[:3], ward, salvo[0]]
         if taunt:
             for i in range(1, 15):
                 skills.append(_Ref(('immune', (i, c.taunt_buffs[key]))))
@@ -383,7 +384,7 @@ def pack(c):
         stats, kind = (c.effects[i], _kind(i))
         shot = c.normal_info.get(i)
         life, block = _force(i, unit, stats, None, units)
-        head = [i, c.plays(i), float(stats.get('50007') or 0.0), *mults[i], kind == 'overlord' or kind in TYPES, TYPES.get(kind, 0), *life, stats.get('50015') or stats.get('50007', 0.0) * (1 + stats.get('75150', 0.0)), stats.get('50011', 0.0), stats.get('50012', 2.0 if saison else 2.12), stats.get('50153', 0.0), stats.get('50154', 0.0), i in c.layered, i in c.breakers, number.get((i, int(rules.ARMOR_BREAKER)), -1), number[i, shot[0]] if shot and c.plays(i) else -1, shot[1] if shot else 0.0, bool(shot and shot[2]), c.vortex.get(i, 0), *morales[i]]
+        head = [i, c.plays(i), float(stats.get('50007') or 0.0), *mults[i], kind == 'overlord' or kind in TYPES, TYPES.get(kind, 0), *life, stats.get('50015') or stats.get('50007', 0.0) * (1 + stats.get('75150', 0.0)), stats.get('50011', 0.0), stats.get('50012', 2.0 if saison else 2.12), stats.get('50153', 0.0), stats.get('50154', 0.0), i in c.layered, i in c.breakers, number.get((i, int(rules.ARMOR_BREAKER)), -1), number[i, shot[0]] if shot and c.plays(i) else -1, shot[1] if shot else 0.0, bool(shot and shot[2]), c.vortex.get(i, 0), *morales[i], *c.raised.get(i, (0.0, 0.0))]
         places.append((i, len(out), len(block)))
         out += head
         out += block
@@ -412,7 +413,7 @@ def pack(c):
         stacks['vitesse', giver]
     out += layer((502124, name, float(amount), float(haste['buff_time'][0]), int(haste['max_level'])), base)
     clear = sorted({int(b) for b in [502124, *(m[2] for m in c.made)] if sim.clearable(b)} | {int(b) for u in units.values() for s in u.get('skillLevels') or {} for b in sim.given(s) if sim.clearable(b)}) if any((sim.dispels(c.skills.get(str(s)) or {})[0] for u in units.values() for s in u.get('skillLevels') or {})) else []
-    out += [len(clear), *clear]
+    out += [len(clear), *(x for b in clear for x in (b, sim.clear_order(b)))]
     for buff_id in rules.MARSHALL_BUFFS:
         name, amount = str(buff_rows[buff_id]['para']).split(';')[:2]
         out += [-int(buff_id), dies(buff_id), float(buff_rows[buff_id]['buff_time'][0]), 0, *pairs([(name, float(amount))])]

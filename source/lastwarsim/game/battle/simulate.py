@@ -180,6 +180,16 @@ def given(skill_id):
 def clearable(buff_id):
     row = ct.table('lw_buff').get(str(buff_id)) or {}
     return str(buff_id).startswith('50') and str(row.get('type')) == '1' and (str(row.get('is_debuff')) != '1')
+
+def clear_order(buff_id):
+    stat = str(ct.table('lw_buff')[str(buff_id)].get('para')).split(';')[0]
+    return 0.0 if stat in ('76051', '75251') else 2.0 if stat == '76052' else 1.0
+
+def per_layer(row):
+    if len(str(row.get('id'))) != 7:
+        return (0, 0.0)
+    line = ct.table('lw_hero_skill_effect_pvp').get(str((row.get('effect_pvp') or [''])[0])) or {}
+    return (int(str(line.get('pvp_cast_count_buff') or '|0').split('|')[1]), float(line.get('pvp_cast_first_interval') or 0))
 _schedules, _supports = (ct.Kept(), ct.Kept())
 
 def schedule(unit, skills, bullets):
@@ -279,6 +289,8 @@ USE_MEASURED_HITS = True
 def shots(row, bullets):
     meta = bullets.get(str(row.get('bullet') or ''))
     effect = next(iter((CATALOG['skills'].get(str(row.get('id'))) or {}).get('effects', {}).values()), {})
+    if len(str(row.get('id'))) == 7 and str(row.get('actionType')) == '1':
+        effect = ct.table('lw_hero_skill_effect_pvp').get(str((row.get('effect_pvp') or [''])[0])) or {}
     if effect.get('pvp_cast_count') and int(effect['pvp_cast_count']) > 1:
         return (int(effect['pvp_cast_count']), False, float(effect.get('pvp_cast_interval') or 0))
     if fm.FORMULA == 'codeboss' and str(row.get('id')) in HITS_CB and (str(row.get('is_normal_attack')) == '1' or meta):
@@ -401,8 +413,9 @@ def _hero_buffs(casters, units, types, attacks, skills, end):
                     stats = [(SHELLS + parts[0][0], float(parts[0][1]))] if str(buff['type']) == '12' else [(p[0], float(p[1]) + float(p[2]) * level) for p in parts]
                     when, lasts = (period, buff_lasts(buff, level))
                     if awakened:
-                        crew = min(sum((types.get(i) == '3' for i in camp_slots(caster) if i in units and i not in LORDS)), int(buff.get('max_level') or 1))
-                        stats, period = ([(name, value * crew) for name, value in stats], 1000000000.0)
+                        crew = min(sum((types.get(i) == '3' for i in camp_slots(caster) if i in units and i not in LORDS)), int(buff.get('max_level') or 1)) if str(skill_id).startswith(rules.FLIGHT_BOOST) else 1
+                        out += [(when + 0.001, caster, int(buff_id), stats, when + 0.001 + lasts, (caster,))] * crew
+                        continue
                     while period > 0 and when <= end:
                         out.append((when + 0.001, caster, int(buff_id), stats, when + 0.001 + lasts, (caster,)))
                         when += period
@@ -687,6 +700,11 @@ class Combat:
         self._schedule_skills()
         self.summons = self._pebbles()
         self.layered = {i for i, unit in units.items() if any((next(iter((CATALOG['skills'].get(str(k)) or {}).get('effects', {}).values()), {}).get('pvp_cast_count_buff') for k in unit.get('skillLevels') or {}))}
+        self.raised = {}
+        for i in self.layered:
+            more_id, more = str(ct.table('lw_buff')['500940']['max_level_buff']).split(';')
+            if any((more_id in given(s) for s in units[i].get('skillLevels') or {} if len(str(s)) == 7)):
+                self.raised[i] = (float(more), float(ct.table('lw_buff')[more_id]['buff_time'][0]))
         self.data = data
         chip = drone_buffs(data, self.skills, self.horizon, monster_id)
         if data.get('chip_buffs') is not None:

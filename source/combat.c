@@ -17,7 +17,7 @@
  * Slots: 1-5 our heroes, 6-10 enemy heroes, 11 our drone, 12 the enemy drone, 13 our Overlord, 14 the enemy Overlord. Times are in ms.
  * Without dice, every random choice is replaced by its average or by taking turns, so that two runs give the same battle. */
 
-#define FORMAT 7
+#define FORMAT 8
 #define SUMMON_FALL 1000.0                              /* ms from Carlie's fall to Pebble's arrival, when no second Tactics was cast before. Wiki: Heroes.md#carlie */
 #define SLOTS 15
 #define STATS 64
@@ -51,8 +51,8 @@ typedef struct { int skill, magic, worn, every, count, wide; double coef, delay,
 typedef struct { int every, apply, counter; } Every;
 typedef struct {
     int caster, normal, energy, rule, place, other, wide, cast, count, silent, shells, resettable, stun, early, disturbs, needle, charge, echo, blast, twice, planes, dot, dot_slot, dot_cap, grant,
-        everyone, salvo, basic, aim, aplace, aother, awide, legacy, hits, taunt, taunt_count, taunt_front, tactic, mark, nweak, nself, ncast, nnormal, nfollow, turn, casts, chances, bounce, dispel, dispel_step, dispel_most, ward, wards;
-    double id, gap, speed, delay, base, rank, stun_chance, stun_lasts, gain, dot_share, dot_every, dot_lasts, taunt_lasts, mean, quick, carry, total, heavy, roof, dispel_delay, breaks, ward_lasts, immune[SLOTS];
+        everyone, salvo, basic, aim, aplace, aother, awide, legacy, hits, taunt, taunt_count, taunt_front, tactic, mark, nweak, nself, ncast, nnormal, nfollow, turn, casts, chances, bounce, dispel, dispel_step, dispel_most, ward, wards, per_layer;
+    double id, gap, speed, delay, base, rank, stun_chance, stun_lasts, gain, dot_share, dot_every, dot_lasts, taunt_lasts, mean, quick, carry, total, heavy, roof, dispel_delay, breaks, ward_lasts, lead, immune[SLOTS];
     Layer *weak, *self; Every *on_cast, *on_normal; Follow *follow;
 } Skill;
 typedef struct { double when, coef, period; int skill, magic; } Cast;
@@ -99,14 +99,14 @@ typedef struct {
     Slot slot[SLOTS]; Camp camp[2];
     int nslot, nskill, ncast, nmade, made, ngrant, grant, nassault, nvolley, nsurge, surge, ndue, nmark, napply, ntaunt[SLOTS], nstack, nlayers;
     Skill *skill; Cast *queue; Made *mades; Grant *grants; Assault *assaults; Summon *summons; int nsummon; Volley *volleys; double *surges; Cast *due; Mark *marks; Apply *applies; Layer *taunts[SLOTS]; Mark *taunt_marks[SLOTS];
-    int nclear; double *clear;                                      /* hero buffs that Fiona can dispel */
+    int nclear; double *clear, *tier;                               /* hero buffs that Fiona can dispel, and their order: 0 first */
     double *stacks; int *layers, *nlayer; double *mark_layers; Charges *charges; int *turns; int *counters;
     Event *heap; int nheap, room; int64_t serial;
     double clock, wake, next_volley, drone_flight; int in_flight;
     int dead[SLOTS], ndead; double died[SLOTS], dealt[SLOTS], taken[SLOTS];
     Soak *soak[SLOTS]; int nsoak[SLOTS], rsoak[SLOTS];
     double since[SLOTS], stunned[SLOTS], silenced[SLOTS], disturbed[SLOTS], ward[SLOTS], guard[SLOTS][8]; int nguard[SLOTS];
-    double taunt_until[SLOTS], last_counter[SLOTS], crits[SLOTS], carry[SLOTS]; int taunted_by[SLOTS], taunts_done[SLOTS], last_target[SLOTS], turn_echo[SLOTS], turn_blast[SLOTS], turn_strong[SLOTS];
+    double taunt_until[SLOTS], last_counter[SLOTS], crits[SLOTS], amp[SLOTS], carry[SLOTS], raise[SLOTS], raise_until[SLOTS]; int taunted_by[SLOTS], taunts_done[SLOTS], last_target[SLOTS], turn_echo[SLOTS], turn_blast[SLOTS], turn_strong[SLOTS];
     int dice; uint32_t mt[624]; int mti;
     void *owned[4096]; int nowned;
 } Fight;
@@ -859,7 +859,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     }
     Camp *c = &f->camp[mine(caster)];
     /* Lethal Fireworks: from 4 stacks, each rocket splashes 3 other enemies. Wiki: Heroes.md#kimberly */
-    if (s->blast && least(f->crits[caster], c->layer_cap) >= f->blast_at) {
+    if (s->blast && f->amp[caster] >= f->blast_at) {
         int near[8], m = 0, struck[8], wide;
         for (int k = 0; k < f->nunits; k++) { int i = f->order[k]; if (mine(i) != mine(caster) && !f->dead[i] && i != target && !lord(i)) near[m++] = i; }
         int turn = f->turn_blast[caster]++;
@@ -870,7 +870,8 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     if (rate && normal) {
         if (f->layered[caster]) {
             int stat = DMG2; f->crits[caster] += rate;
-            double up = f->layer_bonus * least(f->crits[caster], c->layer_cap);
+            f->amp[caster] = most(f->amp[caster], least(f->amp[caster] + rate, c->layer_cap + (clock < f->raise_until[caster] ? f->raise[caster] : 0.0)));      /* Energy Amplification; the limit is higher during the first 20 s of an awakened Kimberly. Wiki: Heroes.md#awakened-heroes */
+            double up = f->layer_bonus * f->amp[caster];
             put(f, caster, key(500940, caster, -1), 1, &stat, &up, 1.0, FOREVER, f->layer_dies);
         } else if (lord(caster) && c->dom) {
             int stat = DMG; c->crits += rate;
@@ -926,7 +927,7 @@ static void bounce(Fight *f, const Event *e) {
     int next = one_of(f, others, m, s->turn); s->turn++;
     deliver(f, e->when, s, next, e->coef, e->magic, f->clock + 1.0 + flight(f, e->target, next, s->speed), e->n + 1);
 }
-/* Atomic Blast with Fiona's exclusive weapon: removes attribute buffs given by enemy heroes, the latest first; one more for every `dispel_step` stacks of damage over time on the enemies. Wiki: Heroes.md#fiona */
+/* Atomic Blast with Fiona's exclusive weapon: removes attribute buffs given by enemy heroes, at random, one stack at a time: first those that protect against physical damage, last those that protect against energy damage; one more for every `dispel_step` stacks of damage over time on the enemies. Wiki: Heroes.md#fiona */
 static void dispel(Fight *f, const Event *e) {
     Skill *s = &f->skill[e->skill]; int foes[8], n = alive(f, !mine(e->caster), foes), count = s->dispel, burning = 0;
     if (f->dead[e->caster]) return;
@@ -936,22 +937,26 @@ static void dispel(Fight *f, const Event *e) {
         count += burning < s->dispel_most ? burning : s->dispel_most;
     }
     for (; count > 0; count--) {
-        int m = 0, who[8], at[8]; double latest = 0;                /* one candidate per unit, its latest */
+        int m = 0, who[256], at[256]; double first = INFINITY;
         for (int k = 0; k < n; k++) {
-            Slot *slot = &f->slot[foes[k]]; int best = -1;
+            Slot *slot = &f->slot[foes[k]];
             for (int i = 0; i < slot->count; i++) {
-                Buff *b = &slot->at[i]; int known = 0;
-                if (b->end <= f->clock || (best >= 0 && b->since <= slot->at[best].since)) continue;
-                for (int j = 0; j < f->nclear && !known; j++) known = f->clear[j] == b->key.a;
-                if (known) best = i;
+                Buff *b = &slot->at[i]; double tier = INFINITY;
+                if (b->end <= f->clock) continue;
+                for (int j = 0; j < f->nclear; j++) if (f->clear[j] == b->key.a) { tier = f->tier[j]; break; }
+                if (tier == INFINITY || tier > first) continue;
+                if (tier < first) { first = tier; m = 0; }
+                if (m < 256) { who[m] = foes[k]; at[m++] = i; }
             }
-            if (best < 0) continue;
-            if (!m || slot->at[best].since > latest) { latest = slot->at[best].since; m = 0; }
-            if (slot->at[best].since == latest) { who[m] = foes[k]; at[m++] = best; }
         }
         if (!m) return;
-        int pick = f->dice ? below(f, m) : s->turn++ % m; Slot *slot = &f->slot[who[pick]]; Buff *b = &slot->at[at[pick]];
-        posed(f, who[pick], b, 0); drop(slot, b);
+        int pick = f->dice ? below(f, m) : s->turn++ % m, unit = who[pick]; Slot *slot = &f->slot[unit]; Buff *b = &slot->at[at[pick]];
+        if (b->key.a == 500940 && f->amp[unit] > 1) {           /* all stacks in one line: takes one */
+            f->amp[unit] -= 1; b->value[0] = f->layer_bonus * f->amp[unit]; slot->fresh = 0; posed(f, unit, b, b->end);
+            continue;
+        }
+        if (b->key.a == 500940) f->amp[unit] = 0;
+        posed(f, unit, b, 0); drop(slot, b);
     }
 }
 /* What is left of `amount` after the shields of a unit. */
@@ -1089,8 +1094,9 @@ static int cast(Fight *f, int at) {
         s->carry += s->mean; fired = (int)s->carry; s->carry -= fired;
         if (!fired) return 1;
     }
-    if (f->layered[caster] && fired > 1) {
-        f->carry[caster] += least(f->crits[caster], c->layer_cap) + least(f->crits[caster], f->layer_cap_all);
+    if (s->per_layer) { s->carry += s->per_layer * f->amp[caster]; extra = (int)(s->carry + SAME); s->carry -= extra; }      /* Priceless Resolve: more rockets per stack. Wiki: Heroes.md#awakened-heroes */
+    else if (f->layered[caster] && fired > 1) {
+        f->carry[caster] += f->amp[caster] + least(f->crits[caster], f->layer_cap_all);
         extra = (int)f->carry[caster]; f->carry[caster] -= extra;
     }
     if (s->legacy) { launch_spread(f, s, when, foes, n, fired + extra, coef, magic); return 1; }
@@ -1104,7 +1110,7 @@ static int cast(Fight *f, int at) {
         else if (by && in(foes, n, by) && f->taunt_until[caster] > when) for (int k = 0; k < count; k++) { g[k].n = 1; g[k].at[0] = by; }
         f->last_target[caster] = g[0].at[0];
     } else if (s->gap && count > 1) {
-        for (int k = 1; k < count; k++) { Event *e = push(f, when + k * s->gap, caster, 0, DEPARTURE); e->when = when; e->skill = (int)(s - f->skill); e->coef = coef; e->magic = magic; e->n = k; rise(f); }
+        for (int k = 1; k < count; k++) { Event *e = push(f, when + s->lead + k * s->gap, caster, 0, DEPARTURE); e->when = when; e->skill = (int)(s - f->skill); e->coef = coef; e->magic = magic; e->n = k; rise(f); }
         count = 1;
     }
     for (int v = 0; v < count; v++) {
@@ -1160,7 +1166,7 @@ static void load(Fight *f) {
         int i = entier(f); if (i < 1 || i >= SLOTS) { f->bad = 9; return; }
         f->order[k] = i; f->here[i] = 1; f->plays[i] = entier(f); f->base50007[i] = lire(f); f->mult[i][0] = lire(f); f->mult[i][1] = lire(f); f->alone[i] = lire(f); f->known[i] = entier(f); f->type[i] = entier(f); f->hp[i] = lire(f); f->top[i] = lire(f); f->phase[i] = lire(f); f->base_attack[i] = lire(f);
         f->crit[i] = lire(f); f->critx[i] = lire(f); f->critres[i] = lire(f); f->critxres[i] = lire(f);
-        f->layered[i] = entier(f); f->breaker[i] = entier(f); f->arm_skill[i] = entier(f); f->normal[i] = entier(f); f->normal_coef[i] = lire(f); f->normal_magic[i] = entier(f); f->vortex[i] = entier(f); f->morale[i] = lire(f); f->card[i] = lire(f);
+        f->layered[i] = entier(f); f->breaker[i] = entier(f); f->arm_skill[i] = entier(f); f->normal[i] = entier(f); f->normal_coef[i] = lire(f); f->normal_magic[i] = entier(f); f->vortex[i] = entier(f); f->morale[i] = lire(f); f->card[i] = lire(f); f->raise[i] = lire(f); f->raise_until[i] = lire(f);
         f->soak[i] = grab(f, 256, sizeof(Soak));
         for (int m = 0; m < 2; m++) {
             Ours *o = &f->ours[i][m]; Theirs *t = &f->theirs[i][m];
@@ -1178,7 +1184,7 @@ static void load(Fight *f) {
     for (size_t k = 0; k < sizeof whole / sizeof *whole; k++) *whole[k] = entier(f);
     for (int k = 0; k < f->nunits; k++) if (f->vortex[f->order[k]]) vortex(f, f->order[k]);
     f->haste = layer(f);
-    f->nclear = taille(f, 500); f->clear = grab(f, f->nclear, sizeof(double)); for (int k = 0; k < f->nclear; k++) f->clear[k] = lire(f);
+    f->nclear = taille(f, 500); f->clear = grab(f, f->nclear, sizeof(double)); f->tier = grab(f, f->nclear, sizeof(double)); for (int k = 0; k < f->nclear; k++) { f->clear[k] = lire(f); f->tier[k] = lire(f); }
     for (int k = 0; k < 2; k++) { f->arm[k] = marker(f); f->arm_buff_lasts[k] = f->arm[k].cap; }
     for (int side = 0; side < 2; side++) {
         Camp *c = &f->camp[side];
@@ -1202,9 +1208,9 @@ static void load(Fight *f) {
     f->nskill = taille(f, 1000); f->skill = grab(f, f->nskill, sizeof(Skill));
     for (int k = 0; k < f->nskill && !f->bad; k++) {
         Skill *s = &f->skill[k];
-        double *d[] = {&s->id, &s->gap, &s->speed, &s->delay, &s->base, &s->rank, &s->stun_chance, &s->stun_lasts, &s->gain, &s->dot_share, &s->dot_every, &s->dot_lasts, &s->taunt_lasts, &s->mean, &s->quick, &s->heavy, &s->roof, &s->dispel_delay, &s->breaks, &s->ward_lasts};
+        double *d[] = {&s->id, &s->gap, &s->speed, &s->delay, &s->base, &s->rank, &s->stun_chance, &s->stun_lasts, &s->gain, &s->dot_share, &s->dot_every, &s->dot_lasts, &s->taunt_lasts, &s->mean, &s->quick, &s->heavy, &s->roof, &s->dispel_delay, &s->breaks, &s->ward_lasts, &s->lead};
         int *w[] = {&s->caster, &s->normal, &s->energy, &s->rule, &s->place, &s->other, &s->wide, &s->cast, &s->count, &s->silent, &s->shells, &s->resettable, &s->stun, &s->early, &s->disturbs, &s->needle, &s->charge,
-                    &s->echo, &s->blast, &s->twice, &s->planes, &s->dot, &s->dot_slot, &s->dot_cap, &s->grant, &s->everyone, &s->salvo, &s->basic, &s->aim, &s->aplace, &s->aother, &s->awide, &s->legacy, &s->taunt, &s->taunt_count, &s->taunt_front, &s->tactic, &s->mark, &s->bounce, &s->dispel, &s->dispel_step, &s->dispel_most, &s->ward};
+                    &s->echo, &s->blast, &s->twice, &s->planes, &s->dot, &s->dot_slot, &s->dot_cap, &s->grant, &s->everyone, &s->salvo, &s->basic, &s->aim, &s->aplace, &s->aother, &s->awide, &s->legacy, &s->taunt, &s->taunt_count, &s->taunt_front, &s->tactic, &s->mark, &s->bounce, &s->dispel, &s->dispel_step, &s->dispel_most, &s->ward, &s->per_layer};
         for (size_t j = 0; j < sizeof d / sizeof *d; j++) *d[j] = lire(f);
         for (size_t j = 0; j < sizeof w / sizeof *w; j++) *w[j] = entier(f);
         if (s->dot && (s->dot_cap > 64 || s->dot_every <= 0)) f->bad = 10;
