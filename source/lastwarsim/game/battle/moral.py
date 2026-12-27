@@ -21,10 +21,12 @@ def _tier(attack, capacity, bonus, origin, now, default, team):
                 values = dict((part.split(';') for part in str(row['soldier_effect_number']).split('|')))
                 if '50067' in values:
                     (_TIERS if str(row['type']) == '1' else _PROTECTORS)[float(values['50067'])] = float(row['level_factor'])
-    protectors = capacity < PROTECTOR_LIMIT
-    known_tiers = _PROTECTORS if protectors else _TIERS
     left = now / origin if 0 < now < origin else 1.0
-    base = attack / capacity / left / (PROTECTOR_MULTIPLIER if protectors else 1.0) - bonus
+    base = attack / capacity / left - bonus
+    protectors = capacity < PROTECTOR_LIMIT and base > max(_TIERS) + 0.3
+    known_tiers = _PROTECTORS if protectors else _TIERS
+    if protectors:
+        base = attack / capacity / left / PROTECTOR_MULTIPLIER - bonus
     if not min(known_tiers) - 0.3 < base < max(known_tiers) + 0.3:
         return default
     below, above = (max((t for t in known_tiers if t <= base), default=min(known_tiers)), min((t for t in known_tiers if t >= base), default=max(known_tiers)))

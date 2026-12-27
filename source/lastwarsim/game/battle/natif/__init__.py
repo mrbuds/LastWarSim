@@ -8,9 +8,9 @@ from pathlib import Path
 from ..journal import Kept as _Kept
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
-FORMAT = 8
+FORMAT = 9
 RULE = {'pvp': 0, 'saison': 1, 'codeboss': 2}
-STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056')
+STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056', '75953')
 SOLDIERS = ('50066', '50068', '50070')
 CHANGING = {'maxHp', 'hpBeforeStart', 'initHp', 'maxSoldierCount', 'red', 'black', 'source', 'entamee'}
 ROW, HEAD = (9, 27)
@@ -268,12 +268,12 @@ def pack(c):
     _immortal = c.immortal
     saison = fm.FORMULA == 'saison'
     units, buff_rows, effect_table = (c.units, c.buff_rows, sim.ct.table('lw_hero_skill_effect_pvp'))
-    stat_at = {s: n for n, s in enumerate(STATS)}
+    stat_at = {s: -1 if s in fm.IGNORED else n for n, s in enumerate(STATS)}
     stacks, layers, mark_layers, slots, turns, counters, marks, applies, number = (_Numbers() for _ in range(9))
 
     def stat(name):
         if name not in stat_at:
-            stat_at[name] = len(set(stat_at.values()) - {-1}) if name.startswith(sim.SHELLS) else -1
+            stat_at[name] = max(len(STATS) - 1, *stat_at.values()) + 1 if name.startswith(sim.SHELLS) else -1
         return stat_at[name]
     row_of = lambda buff_id: buff_rows.get(str(buff_id)) or {}
     dies = functools.cache(lambda buff_id: int(fm._dies_with_caster(buff_id)))

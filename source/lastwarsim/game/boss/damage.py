@@ -58,7 +58,7 @@ def hit(stats, hero_type, magic, favoured, boss_stats, effects, caster, victim, 
     _, base, flat, bonus, taken_base, reduction, defense, counters, countered, crit_base, rate_base = fixed
     total = effects.total
     attack = (base * (1.0 + lineup + total(caster, ATTACK_UP, now) - total(caster, ATTACK_DOWN, now)) + flat) * share
-    extra = total(caster, '75950', now) + total(caster, '75951' if not magic else '75952', now)
+    extra = total(caster, '75950', now) + total(caster, '75953', now) + total(caster, '75951' if not magic else '75952', now)
     taken = taken_base + total(victim, VICTIM_TAKEN_UP, now) - reduction
     attack *= attack / (attack + defense)
     value = power * attack * coefficient * (bonus + extra) * taken

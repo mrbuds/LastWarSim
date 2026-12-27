@@ -17,7 +17,7 @@
  * Slots: 1-5 our heroes, 6-10 enemy heroes, 11 our drone, 12 the enemy drone, 13 our Overlord, 14 the enemy Overlord. Times are in ms.
  * Without dice, every random choice is replaced by its average or by taking turns, so that two runs give the same battle. */
 
-#define FORMAT 8
+#define FORMAT 9
 #define SUMMON_FALL 1000.0                              /* ms from Carlie's fall to Pebble's arrival, when no second Tactics was cast before. Wiki: Heroes.md#carlie */
 #define SLOTS 15
 #define STATS 64
@@ -36,7 +36,7 @@
 #endif
 
 enum { ATT_UP, ATT_DOWN, DMG, DMG1, DMG2, LESS, LESS1, LESS2, DEF_UP, DEF_DOWN, CUT, CUT1, CUT2, MORE, MORE1, MORE2, RES, RES1, RES2, SH, SH1, SH2, SH3, CRIT, CRITX, CRITRES, CRITXRES,
-       NORMALS, COUNTERS, AUTO, FURY, FAST_N, FAST_T, ATT_BASE, CUT3, CUT6 };
+       NORMALS, COUNTERS, AUTO, FURY, FAST_N, FAST_T, ATT_BASE, CUT3, CUT6, VERSUS };
 enum { HIT, VALUE, TICK, DEPARTURE, RESET, ECHO, GIFT, CALL, AURA, DISPEL };
 enum { SILENCE, SHIELD, GUARD };
 enum { PVP, SEASON, CODEBOSS };                        /* damage formula: between players, against a monster, against a Code Boss */
@@ -304,7 +304,8 @@ static int terms(Fight *f, int caster, int target, int magic, double now, double
 /* A² / (A + 2.5 D) x coefficient x the rest. Wiki: Formulas.md#4-base-hit, Damage-Formula.md#attack-against-defense */
 static double formula(double attack, double defence, double coef, double rest) { return attack * attack / (attack + K1 * defence) * coef * rest; }
 /* One of our heroes on a monster: the same hit, with the monster's simpler Defense and its own resistances.
- * Wiki: Formulas.md#4-base-hit, Formulas.md#2-defense (monster) */
+ * VERSUS: "against monsters" bonus given during the battle (SSR Sarah's Machine Gun Symphony).
+ * Wiki: Formulas.md#4-base-hit, Formulas.md#2-defense (monster), Formulas.md#5-damage-bonuses */
 static double report(Fight *f, int caster, int target, double coef, int one, double part, double now) {
     Pve *o = &f->pve[caster], *t = &f->pve[target]; int m = f->type[caster], v = f->type[target];
     if (!o->att_ok) return 0.0;
@@ -312,7 +313,7 @@ static double report(Fight *f, int caster, int target, double coef, int one, dou
     double attack = (o->base + f->base50007[caster] * (caster == 13 ? 0.0 : a[ATT_BASE])) * (o->form + a[ATT_UP] - (caster == 13 ? 0.0 : a[ATT_DOWN])) + o->flat;
     attack *= o->share * part;
     double defence = t->def * (1 + b[DEF_UP] - b[DEF_DOWN]);
-    double bonus = o->bonus[one] + a[DMG] + a[DMG1 + one] - (o->less + a[LESS]) - (o->less1[one] + a[LESS1 + one]) - o->ignored;
+    double bonus = o->bonus[one] + a[DMG] + a[DMG1 + one] + a[VERSUS] - (o->less + a[LESS]) - (o->less1[one] + a[LESS1 + one]) - o->ignored;
     double taken = most(1 - (t->cut + b[CUT]) - (t->cut1[one] + b[CUT1 + one]) + (t->more + b[MORE]) + t->by_type[m], 0.25);
     double resist = (1 - (t->res + b[RES])) * (1 - (t->res1[one] + b[RES1 + one]));
     double out = attack * attack / (attack + defence) * coef * most(bonus, 1.0) * taken * resist / (1 + (t->shield + b[SH])) * o->team;
@@ -342,7 +343,7 @@ static double codeboss(Fight *f, int caster, int target, double coef, int one, d
     Pve *o = &f->pve[caster], *t = &f->pve[target]; int m = f->type[caster];
     if (!o->att_ok) return 0.0;
     const double *a = totals(f, caster, now), *b = totals(f, target, now);
-    double attack = (o->base * (o->form + a[ATT_UP] - a[ATT_DOWN]) + o->flat) * part, extra = a[DMG] + a[DMG1 + one], taken = t->boss[m] + b[MORE] - t->cut;
+    double attack = (o->base * (o->form + a[ATT_UP] - a[ATT_DOWN]) + o->flat) * part, extra = a[DMG] + a[DMG1 + one] + a[VERSUS], taken = t->boss[m] + b[MORE] - t->cut;
     attack *= attack / (attack + t->raw * o->param);
     double out = f->power * attack * coef * (o->bonus[one] + extra) * taken;
     if (m && BEATEN_BY[m] == f->boss_type) out *= 0.8;
@@ -756,7 +757,7 @@ static void call(Fight *f, Summon *p) {
     p->done = 1;
     if (!n) return;
     memcpy(p->frozen, totals(f, p->who, f->clock), sizeof p->frozen);       /* its hero's effects, frozen at this instant */
-    p->frozen[DMG] -= p->less;                                              /* the hero's damage bonuses it doesn't have */
+    p->frozen[DMG] -= p->less; p->frozen[VERSUS] = 0.0;                                              /* the hero's damage bonuses it doesn't have */
     int best = strongest(f, p->who, !mine(p->who)), target = in(foes, n, best) ? best : foes[0];
     deliver(f, f->clock, &f->skill[p->skill], target, p->coef, p->magic, f->clock + p->away[target], 1);
     double lasts = 0;
