@@ -63,7 +63,7 @@ typedef struct { double amount, end, id; int who; } Soak;
 typedef struct { double when, lasts, speed, delay; int giver, n, holder[8]; } Opening;
 typedef struct { double from, until; int n, holder[8]; } Window;
 typedef struct { double next, period; int leader, count, arm; } Assault;
-typedef struct { int who, tactic, skill, magic, stat, debuff, dies, done; double coef, less, id, value, away[SLOTS], frozen[STATS]; } Summon;      /* Carlie's Pebble */
+typedef struct { int who, tactic, skill, magic, stat, debuff, dies, done; double coef, less, id, value, away[SLOTS], frozen[STATS]; } Summon;      /* Carlie's Pebble. Wiki: Heroes.md#carlie */
 typedef struct { int owner, count, computed, aimed, aim[MAXTARGETS]; double attack, value[SLOTS], id, amount, lasts; int stat, dies; } Volley;
 typedef struct { double end[64]; int64_t serial[64]; int n; } Charges;
 typedef struct {
@@ -72,7 +72,7 @@ typedef struct {
     Opening *opening; Window *window;
 } Camp;
 /* One unit's fixed stats between players, for physical [0] and energy [1] damage. Wiki: Formulas.md#1-attack, Formulas.md#2-defense
- *   Attack or Defense = share x (scaled x (up + battle buffs) + flat): `share` = troops sent / capacity (a tactics card can cancel part of what is missing), `up` = 1 + lineup bonus, `flat` = exclusive weapon and Overlord.
+ *   Attack or Defense = share x (scaled x (up + battle buffs) + flat): `share` = troops sent / capacity (the "One Against Ten" card cancels part of what is missing: Morale-and-Troops.md#incomplete-squads), `up` = 1 + lineup bonus, `flat` = exclusive weapon and Overlord.
  *   Ours: bonus - less - less1 = damage bonuses (Formulas.md#5-damage-bonuses); softened, counter = m and g of Formulas.md#7-type-counter.
  *   Theirs: cut, cut1 = reductions; more, more1 = increased damage taken; res, res1 = gear resistance; shield, by_type = the dividing "Damage Reduction" (Formulas.md#6-reductions); held = counter resistance. */
 typedef struct { double flat, scaled, up, share, unit, bonus, less, less1, softened, counter; int ok; } Ours;
@@ -99,7 +99,7 @@ typedef struct {
     Slot slot[SLOTS]; Camp camp[2];
     int nslot, nskill, ncast, nmade, made, ngrant, grant, nassault, nvolley, nsurge, surge, ndue, nmark, napply, ntaunt[SLOTS], nstack, nlayers;
     Skill *skill; Cast *queue; Made *mades; Grant *grants; Assault *assaults; Summon *summons; int nsummon; Volley *volleys; double *surges; Cast *due; Mark *marks; Apply *applies; Layer *taunts[SLOTS]; Mark *taunt_marks[SLOTS];
-    int nclear; double *clear, *tier;                               /* hero buffs that Fiona can dispel, and their order: 0 first */
+    int nclear; double *clear, *tier;                               /* hero buffs that Fiona can dispel, and their order: 0 first. Wiki: Heroes.md#fiona */
     double *stacks; int *layers, *nlayer; double *mark_layers; Charges *charges; int *turns; int *counters;
     Event *heap; int nheap, room; int64_t serial;
     double clock, wake, next_volley, drone_flight; int in_flight;
@@ -359,7 +359,7 @@ static double burn(Fight *f, Skill *s, int target, double coef, int magic) {    
     double whole = strike(f, s->caster, target, coef, magic, 1.0, f->clock);
     return whole ? strike(f, s->caster, target, coef, magic, s->dot_share, f->clock) / whole : 0.0;
 }
-/* Current Attack of a unit, bonuses included, before the target's Defense. */
+/* Current Attack of a unit, bonuses included, before the target's Defense: the ceiling of Devastation Shells, and Stetmann's damage to shields. Wiki: Formulas.md#1-attack, Heroes.md#morrison, Heroes.md#stetmann */
 static double might(Fight *f, int caster, int target, int magic, double now) {
     double attack, defence, rest; const double *a = totals(f, caster, now); Pve *o = &f->pve[caster];
     if (f->rules == PVP) return terms(f, caster, target, magic, now, &attack, &defence, &rest) ? attack : 0.0;
@@ -550,7 +550,7 @@ static int volleys(Fight *f, Skill *s, const int *foes, int n, int extra, int on
             for (int k = 0; k < h; k++) { part[k] = round6(f->hp[heroes[k]] / most(f->top[heroes[k]], 1.0)); if (!k || part[k] < best) best = part[k]; }
             for (int k = 0; k < h; k++) if (part[k] == best) low[c++] = heroes[k];
             mixed(f, low, c, s->caster, turn, tmp); g->at[g->n++] = tmp[0];
-        } else if (s->other == 11) {                          /* the enemy with the most HP left */
+        } else if (s->other == 11) {                          /* the enemy with the most HP left. Wiki: Heroes.md#morrison */
             int best = foes[0];
             for (int k = 1; k < n; k++) if (lord(best) || (!lord(foes[k]) && f->hp[foes[k]] > f->hp[best])) best = foes[k];
             g->at[g->n++] = best;
@@ -805,7 +805,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
         Slot *own = &f->slot[caster];
         memcpy(own->sum, by->frozen, sizeof own->sum); own->from = -INFINITY; own->until = INFINITY; own->fresh = 1;
     }
-    if (s->heavy) {                                         /* Devastating Shell: a share of the target's current HP, no reduction, no critical, but limited by the caster's Attack. Wiki: Heroes.md#morrison */
+    if (s->heavy) {                                         /* Devastation Shell: a share of the target's current HP, no reduction, no critical, but limited by the caster's Attack. Wiki: Heroes.md#morrison */
         val = least(s->heavy * f->hp[target], s->roof * might(f, caster, target, magic, clock));
         for (int k = 0; k < s->nweak; k++) stack(f, target, &s->weak[k], caster, clock);
         s->hits++; s->total += val;
@@ -870,7 +870,7 @@ static double hit(Fight *f, const Event *e, Summon *by) {
     if (rate && normal) {
         if (f->layered[caster]) {
             int stat = DMG2; f->crits[caster] += rate;
-            f->amp[caster] = most(f->amp[caster], least(f->amp[caster] + rate, c->layer_cap + (clock < f->raise_until[caster] ? f->raise[caster] : 0.0)));      /* Energy Amplification; the limit is higher during the first 20 s of an awakened Kimberly. Wiki: Heroes.md#awakened-heroes */
+            f->amp[caster] = most(f->amp[caster], least(f->amp[caster] + rate, c->layer_cap + (clock < f->raise_until[caster] ? f->raise[caster] : 0.0)));      /* Energy Amplification; the limit is higher during the first 20 s of an awakened Kimberly. Wiki: Heroes.md#kimberly-priceless-resolve */
             double up = f->layer_bonus * f->amp[caster];
             put(f, caster, key(500940, caster, -1), 1, &stat, &up, 1.0, FOREVER, f->layer_dies);
         } else if (lord(caster) && c->dom) {
@@ -919,7 +919,7 @@ static void depart(Fight *f, const Event *e) {
     double lands = f->clock + travel(f, s, g, foes, n);
     for (int k = 0; k < g->n; k++) { deliver(f, e->when, s, g->at[k], e->coef, e->magic, lands, e->n + k); shocked(f, s, g->at[k], f->clock); }
 }
-/* Vortex Resonance: the lightning leaves 1 ms after it lands, towards another random enemy, and goes on even if its target fell on the way. Wiki: Heroes.md#tesla */
+/* Vortex Resonance: the lightning leaves 1 ms after it lands, towards another random enemy, and goes on even if its target fell on the way. Wiki: Heroes.md#tesla-vortex-resonance */
 static void bounce(Fight *f, const Event *e) {
     Skill *s = &f->skill[e->skill]; int foes[8], others[8], m = 0, n = alive(f, !mine(e->caster), foes);
     for (int k = 0; k < n; k++) if (foes[k] != e->target) others[m++] = foes[k];
@@ -959,7 +959,7 @@ static void dispel(Fight *f, const Event *e) {
         posed(f, unit, b, 0); drop(slot, b);
     }
 }
-/* What is left of `amount` after the shields of a unit. */
+/* What is left of `amount` after the shields of a unit. Wiki: Combat-Timeline.md#shields, Formulas.md#13-shields */
 static double absorb(Fight *f, int target, double amount) {
     int m = f->nsoak[target], order[256];
     for (int k = 0; k < m; k++) { int i = k; while (i && f->soak[target][order[i - 1]].end > f->soak[target][k].end) { order[i] = order[i - 1]; i--; } order[i] = k; }
@@ -1094,7 +1094,7 @@ static int cast(Fight *f, int at) {
         s->carry += s->mean; fired = (int)s->carry; s->carry -= fired;
         if (!fired) return 1;
     }
-    if (s->per_layer) { s->carry += s->per_layer * f->amp[caster]; extra = (int)(s->carry + SAME); s->carry -= extra; }      /* Priceless Resolve: more rockets per stack. Wiki: Heroes.md#awakened-heroes */
+    if (s->per_layer) { s->carry += s->per_layer * f->amp[caster]; extra = (int)(s->carry + SAME); s->carry -= extra; }      /* Priceless Resolve: more rockets per stack. Wiki: Heroes.md#kimberly-priceless-resolve */
     else if (f->layered[caster] && fired > 1) {
         f->carry[caster] += f->amp[caster] + least(f->crits[caster], f->layer_cap_all);
         extra = (int)f->carry[caster]; f->carry[caster] -= extra;
@@ -1123,6 +1123,7 @@ static int cast(Fight *f, int at) {
 static void follow_up(Fight *f, Skill *s, double when, const int *foes, int n) {
     if (s->ward && ++s->wards % s->ward == 0) f->ward[s->caster] = when + s->ward_lasts;
     int caster = s->caster;
+    /* Shots that go with this one, such as the missiles of an awakened DVA in flight. Wiki: Heroes.md#dva-starred-ace */
     for (int k = 0; k < s->nfollow; k++) {
         Follow *w = &s->follow[k]; Skill *x = &f->skill[w->skill]; int rear;
         if (w->needs) { Slot *own = &f->slot[caster]; int held = 0; for (int i = 0; i < own->count; i++) held |= own->at[i].key.a == w->needs && own->at[i].end > when; if (!held) continue; }
