@@ -17,7 +17,7 @@
  * Slots: 1-5 our heroes, 6-10 enemy heroes, 11 our drone, 12 the enemy drone, 13 our Overlord, 14 the enemy Overlord. Times are in ms.
  * Without dice, every random choice is replaced by its average or by taking turns, so that two runs give the same battle. */
 
-#define FORMAT 9
+#define FORMAT 10
 #define SUMMON_FALL 1000.0                              /* ms from Carlie's fall to Pebble's arrival, when no second Tactics was cast before. Wiki: Heroes.md#carlie */
 #define SLOTS 15
 #define STATS 64
@@ -60,8 +60,8 @@ typedef struct { double lands, when, coef, value; int64_t serial; int caster, ta
 typedef struct { double lands, sent, end, id; int who, cap, debuff, dies, layers, strongest, n, stat[MAXPAIRS], ntargets, target[8], flies; double value[MAXPAIRS], away[8]; } Made;
 typedef struct { double when, amount, end; int who, bare, n, target[8], flies; double away[8]; } Grant;
 typedef struct { double amount, end, id; int who; } Soak;
-typedef struct { double when, lasts, speed, delay; int giver, n, holder[8]; } Opening;
-typedef struct { double from, until; int n, holder[8]; } Window;
+typedef struct { double when, lasts, speed, delay; int giver, state, n, holder[8]; } Opening;
+typedef struct { double from, until; int state, n, holder[8]; } Window;
 typedef struct { double next, period; int leader, count, arm; } Assault;
 typedef struct { int who, tactic, skill, magic, stat, debuff, dies, done; double coef, less, id, value, away[SLOTS], frozen[STATS]; } Summon;      /* Carlie's Pebble. Wiki: Heroes.md#carlie */
 typedef struct { int owner, count, computed, aimed, aim[MAXTARGETS]; double attack, value[SLOTS], id, amount, lasts; int stat, dies; } Volley;
@@ -106,7 +106,7 @@ typedef struct {
     int dead[SLOTS], ndead; double died[SLOTS], dealt[SLOTS], taken[SLOTS];
     Soak *soak[SLOTS]; int nsoak[SLOTS], rsoak[SLOTS];
     double since[SLOTS], stunned[SLOTS], silenced[SLOTS], disturbed[SLOTS], ward[SLOTS], guard[SLOTS][8]; int nguard[SLOTS];
-    double taunt_until[SLOTS], last_counter[SLOTS], crits[SLOTS], amp[SLOTS], carry[SLOTS], raise[SLOTS], raise_until[SLOTS]; int taunted_by[SLOTS], taunts_done[SLOTS], last_target[SLOTS], turn_echo[SLOTS], turn_blast[SLOTS], turn_strong[SLOTS];
+    double taunt_until[SLOTS], last_counter[SLOTS][2], crits[SLOTS], amp[SLOTS], carry[SLOTS], raise[SLOTS], raise_until[SLOTS]; int taunted_by[SLOTS], taunts_done[SLOTS], last_target[SLOTS], turn_echo[SLOTS], turn_blast[SLOTS], turn_strong[SLOTS];
     int dice; uint32_t mt[624]; int mti;
     void *owned[4096]; int nowned;
 } Fight;
@@ -291,8 +291,10 @@ static int terms(Fight *f, int caster, int target, int magic, double now, double
     *attack = ((o->scaled + f->base50007[caster] * (lord(caster) ? 0.0 : a[ATT_BASE])) * up + o->flat) * o->share;      /* Carlie's second strike and Pebble: 15% of the hero's base Attack less. Wiki: Heroes.md#carlie, Formulas.md#1-attack */
     up = t->up + b[DEF_UP] - (lord(target) ? 0.0 : b[DEF_DOWN]);
     *defence = (t->scaled * up + t->flat) * t->share;
-    double bonus = o->bonus + a[DMG] + a[DMG1 + one] - (o->less + a[LESS]) - (o->less1 + a[LESS1 + one]);
-    double taken = most(1 - (t->cut + b[CUT]) - (t->cut1 + b[CUT1 + one]) + (t->more + b[MORE]) + (t->more1 + b[MORE1 + one]), 0.25);
+    double gift = a[DMG] + (mine(caster) ? a[VERSUS] : 0.0);        /* same for damage bonuses "against monsters" given during the battle */
+    double bonus = o->bonus + gift + a[DMG1 + one] - (o->less + a[LESS]) - (o->less1 + a[LESS1 + one]);
+    double cut = b[CUT] + (mine(target) ? b[CUT3] : 0.0);           /* hero trials only (0 elsewhere): reduction "from monsters" given during the battle, Elsa's Armor Boost. Wiki: PvP.md#what-changes-in-pvp */
+    double taken = most(1 - (t->cut + cut) - (t->cut1 + b[CUT1 + one]) + (t->more + b[MORE]) + (t->more1 + b[MORE1 + one]), 0.25);
     double resist = most(1 - (t->res + b[RES]) - (t->res1 + b[RES1 + one]), 0.0);
     resist /= 1 + (t->shield + b[SH]) + (v ? t->by_type + b[SH + v] : 0.0);
     double out = most(bonus, 1.0) * taken * resist * (lord(caster) ? 1 / 1.75 : 1.0);
@@ -676,7 +678,7 @@ static void scheduled(Fight *f) {
             for (int k = 0; k < o->n; k++) if (f->here[o->holder[k]] && !f->dead[o->holder[k]]) up[n++] = o->holder[k];
             if (f->dead[o->giver] || !n || stunned(f, o->giver, o->when)) continue;
             Window *w = &c->window[c->nwindow++];
-            w->from = o->when + arrival(f, o->speed, o->delay, o->giver, up, n); w->until = w->from + o->lasts; w->n = o->n;
+            w->from = o->when + arrival(f, o->speed, o->delay, o->giver, up, n); w->until = w->from + o->lasts; w->state = o->state; w->n = o->n;
             memcpy(w->holder, o->holder, sizeof o->holder);
         }
     }
@@ -888,14 +890,15 @@ static void echo(Fight *f, const Event *e) {
     double plain = strike(f, caster, target, e->coef, e->magic, 1.0, f->clock);
     if (plain) ignite(f, s, target, f->clock, plain * edge(f, caster, target) * burn(f, s, target, e->coef, e->magic) * (1.0 - total(f, target, FURY, f->clock)));
 }
-/* A counterattack, while Adam's window is open, at most once per second. A stunned hero doesn't answer, an Overwhelmed one does. Every sixth one fires the Armor Break Counter. Wiki: Heroes.md#adam, Combat-Timeline.md#control-effects */
-static void counter(Fight *f, int hero, int attacker) {
+/* A counterattack, while Adam's window is open, at most once per second. With 4 or 5 stars and no weapon, Adam gets two such states, one for himself and one for the front row:
+ * in the front row he holds both, each with its own one second, so one hit can be answered twice. A stunned hero doesn't answer, an Overwhelmed one does. Every sixth one fires the Armor Break Counter. Wiki: Heroes.md#adam, Combat-Timeline.md#control-effects */
+static void counter(Fight *f, int hero, int attacker, int state) {
     Camp *c = &f->camp[mine(hero)]; double clock = f->clock; int open = 0;
-    if (clock - f->last_counter[hero] < c->counter_gap) return;
-    for (int k = 0; k < c->nwindow && !open; k++) open = c->window[k].from <= clock && clock < c->window[k].until && in(c->window[k].holder, c->window[k].n, hero);
+    if (clock - f->last_counter[hero][state] < c->counter_gap) return;
+    for (int k = 0; k < c->nwindow && !open; k++) open = c->window[k].state == state && c->window[k].from <= clock && clock < c->window[k].until && in(c->window[k].holder, c->window[k].n, hero);
     if (!open || f->dead[hero] || f->dead[attacker] || blocks(f, hero, 0, clock)) return;
     Skill *s = &f->skill[f->normal[hero]];
-    f->last_counter[hero] = clock;
+    f->last_counter[hero][state] = clock;
     for (int k = 0, shots = 1 + (int)total(f, hero, s->shells, clock); k < shots; k++)
         deliver(f, clock, s, attacker, f->normal_coef[hero] * c->ratio, f->normal_magic[hero], clock + flight(f, hero, attacker, 20.0), -1);
     if (++c->counters < f->breaker_every) return;
@@ -1006,7 +1009,7 @@ static void land(Fight *f) {
         for (int k = 0; k < f->nsummon; k++) if (f->summons[k].who == target && !f->summons[k].done) { f->summons[k].done = 1; Event *x = push(f, clock + SUMMON_FALL, target, 0, CALL); x->skill = k; rise(f); }
         return;
     }
-    if (e.kind != TICK && !by && f->camp[mine(target)].nwindow && f->here[caster] && f->normal[target] >= 0 && mine(target) != mine(caster) && (f->both || f->awake || !lord(caster)) && !(f->both && e.kind == HIT && e.n < 0)) counter(f, target, caster);
+    if (e.kind != TICK && !by && f->camp[mine(target)].nwindow && f->here[caster] && f->normal[target] >= 0 && mine(target) != mine(caster) && (f->both || f->awake || !lord(caster)) && !(f->both && e.kind == HIT && e.n < 0)) for (int k = 0; k < 2; k++) counter(f, target, caster, k);
 }
 
 /* ---- targets of skills without a PvP targeting rule: Code Bosses and old monster skills ---------------------------------------------------------------------------- */
@@ -1158,7 +1161,7 @@ static void load(Fight *f) {
     if (entier(f) != FORMAT) { f->bad = 11; return; }
     f->rules = entier(f); f->both = f->rules == PVP; f->awake = entier(f); f->immortal = entier(f); f->boss_type = entier(f); f->power = lire(f);
     f->nunits = taille(f, 12);
-    for (int i = 0; i < SLOTS; i++) { f->normal[i] = f->arm_skill[i] = -1; f->last_counter[i] = -1e9; f->slot[i].at = grab(f, MAXBUFF, sizeof(Buff)); f->rsoak[i] = 256; }
+    for (int i = 0; i < SLOTS; i++) { f->normal[i] = f->arm_skill[i] = -1; f->last_counter[i][0] = f->last_counter[i][1] = -1e9; f->slot[i].at = grab(f, MAXBUFF, sizeof(Buff)); f->rsoak[i] = 256; }
     for (int k = 0; k < f->nunits; k++) {
         int i = entier(f); if (i < 1 || i >= SLOTS) { f->bad = 9; return; }
         f->order[k] = i; f->here[i] = 1; f->plays[i] = entier(f); f->base50007[i] = lire(f); f->mult[i][0] = lire(f); f->mult[i][1] = lire(f); f->alone[i] = lire(f); f->known[i] = entier(f); f->type[i] = entier(f); f->hp[i] = lire(f); f->top[i] = lire(f); f->phase[i] = lire(f); f->base_attack[i] = lire(f);
@@ -1190,7 +1193,7 @@ static void load(Fight *f) {
         c->layer_cap = entier(f); c->ratio = lire(f); c->counter_gap = lire(f); c->need = lire(f); c->rest = lire(f); c->burst = lire(f); c->hunt = entier(f); c->hits = entier(f);
         c->dom = entier(f); c->layer_gain = lire(f); c->layer_max = lire(f);
         c->nopen = taille(f, 5000); c->opening = grab(f, c->nopen, sizeof(Opening)); c->window = grab(f, c->nopen, sizeof(Window));
-        for (int k = 0; k < c->nopen; k++) { Opening *o = &c->opening[k]; o->when = lire(f); o->lasts = lire(f); o->giver = entier(f); o->speed = lire(f); o->delay = lire(f); o->n = places(f, o->holder); }
+        for (int k = 0; k < c->nopen; k++) { Opening *o = &c->opening[k]; o->when = lire(f); o->lasts = lire(f); o->giver = entier(f); o->state = entier(f) & 1; o->speed = lire(f); o->delay = lire(f); o->n = places(f, o->holder); }
     }
     f->nstack = taille(f, 2000); f->nlayers = taille(f, 500); int marks = taille(f, 500), slots = f->nslot = taille(f, 100), turns = taille(f, 1000), counters = taille(f, 1000);
     f->stacks = grab(f, f->nstack * SLOTS * 32, sizeof(double)); f->layers = grab(f, f->nlayers * SLOTS * 32, sizeof(int)); f->nlayer = grab(f, f->nlayers * SLOTS, sizeof(int));

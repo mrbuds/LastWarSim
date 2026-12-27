@@ -829,7 +829,7 @@ class Combat:
                 row = self.skills.get(str(skill_id)) or {}
                 if not self.plays(i) or str(row.get('actionType')) != '2':
                     continue
-                place = ct.table('lw_hero_skill_effect_pvp').get((effect_ids(skill_id, row) or [''])[0]) or {}
+                place, state = (ct.table('lw_hero_skill_effect_pvp').get((effect_ids(skill_id, row) or [''])[0]) or {}, 0)
                 for rank, buff_id in enumerate(str(place.get('pvp_buff_ID') or '').split('|')):
                     buff = self.buff_rows.get(buff_id) or {}
                     if str(buff.get('type')) != '8':
@@ -841,8 +841,9 @@ class Combat:
                     period = float(row.get('pre_cd') or 0) / (1 + ct.stat_of(unit, '75750'))
                     when = period
                     while period > 0 and when < self.horizon:
-                        camp.counter_casts.append((when, lasts, i, holders, place))
+                        camp.counter_casts.append((when, lasts, i, holders, place, state))
                         when += period
+                    state += 1
         for i, unit in self.units.items():
             if i in LORDS or not self.plays(i):
                 continue

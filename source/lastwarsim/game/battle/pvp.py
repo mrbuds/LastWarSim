@@ -94,7 +94,7 @@ def _attack_fixed(buffs, attacker, caster, mine, magic):
             else:
                 flat = get(cb.WEAPON_ATTACK, 0.0) + get(cb.OVERLORD_ATTACK, 0.0)
                 scaled = attacker['50015'] - flat + (1 + get(cb.SOLDIER_BONUS, 0.6)) * attacker['50068'] + _rate(attacker, '751', caster, mine) * attacker['50007'] - get(cb.HERO_ATTACK, 0.0)
-            keys = [k for k in cb.COMMON_ADD + (cb.MAGIC_ADD if magic else cb.PHYSICAL_ADD) + cb.REPORT_TYPE_ADD.get(mine, ()) if k not in IGNORED_BONUS or (k == WAR_FEVER and CONTEXT in (BASE, BASE_REINFORCED))]
+            keys = [k for k in cb.COMMON_ADD + (cb.MAGIC_ADD if magic else cb.PHYSICAL_ADD) + cb.REPORT_TYPE_ADD.get(mine, ()) if k not in IGNORED_BONUS or (k == WAR_FEVER and CONTEXT in (BASE, BASE_REINFORCED)) or (k == '75953' and CONTEXT == TRIAL and (not fm.enemy_slot(caster)))]
             found = (flat, scaled, 1 + get('75160', 0.0), fm.SOLDIER_SHARE.get(caster, 1.0), get('50007', 0.0), 1 + sum((get(k, 0.0) for k in keys)) + get(GARRISON_BONUS, 0.0), get('76000', 0.0), get('76002' if magic else '76001', 0.0), get('71058', 0.0), get(cb.COUNTER_DAMAGE, 0.0), cb.COUNTERED_BY.get(mine), cb.COUNTER_FACTOR)
         known = buffs.fixed[key] = (attacker, found)
     return known[1]

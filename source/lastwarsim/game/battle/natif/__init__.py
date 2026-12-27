@@ -8,7 +8,7 @@ from pathlib import Path
 from ..journal import Kept as _Kept
 HERE = Path(__file__).parent
 DLL, SEAL = (HERE / 'combat.dll', HERE / 'combat.dll.json')
-FORMAT = 9
+FORMAT = 10
 RULE = {'pvp': 0, 'saison': 1, 'codeboss': 2}
 STATS = ('75151', '75200', '75950', '75951', '75952', '76000', '76001', '76002', '75251', '75300', '76050', '76051', '76052', '76100', '76101', '76102', '76057', '76058', '76059', '76150', '76151', '76152', '76153', '50011', '50012', '50153', '50154', '75968', '75971', '75974', '75977', '75650', '75750', '75150', '76053', '76056', '75953')
 SOLDIERS = ('50066', '50068', '50070')
@@ -269,6 +269,8 @@ def pack(c):
     saison = fm.FORMULA == 'saison'
     units, buff_rows, effect_table = (c.units, c.buff_rows, sim.ct.table('lw_hero_skill_effect_pvp'))
     stat_at = {s: -1 if s in fm.IGNORED else n for n, s in enumerate(STATS)}
+    if fm.FORMULA == 'pvp' and pvp.CONTEXT != pvp.TRIAL:
+        stat_at['76053'] = stat_at['75953'] = -1
     stacks, layers, mark_layers, slots, turns, counters, marks, applies, number = (_Numbers() for _ in range(9))
 
     def stat(name):
@@ -423,8 +425,8 @@ def pack(c):
         parts = str(riot[2].get('desc_para')).split('|') if riot else ()
         full = len(parts) >= 3
         out += [camp.layer_cap, camp.counter_ratio, camp.counter_gap, camp.need, camp.rest, camp.burst, number[camp.lord, int(hunt[0])] if hunt else -1, int(first_row(hunt[2]).get('pvp_cast_count') or 2) if hunt else 0, full, float(parts[1].split(',')[1]) if full else 0.0, float(parts[2].split(',')[1]) if full else 0.0, len(camp.counter_casts)]
-        for when, lasting, giver, holders, place in camp.counter_casts:
-            out += [when, lasting, giver, float(place.get('horizontal_speed') or 0), float(place.get('damage_delay') or 0), len(holders), *holders]
+        for when, lasting, giver, holders, place, state in sorted(camp.counter_casts, key=lambda cast: cast[0]):
+            out += [when, lasting, giver, state, float(place.get('horizontal_speed') or 0), float(place.get('damage_delay') or 0), len(holders), *holders]
     known_marks = [marker(buff_id, stats, cap, mark_layers[buff_id]) for buff_id, stats, cap in marks]
     out += [len(stacks), len(layers), len(mark_layers), len(slots), len(turns), len(counters), len(known_marks), *(v for m in known_marks for v in m), len(applies), *(v for a in applies for v in a)]
     taunts = {i: found for i, found in c.taunt_debuffs.items() if found}
