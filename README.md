@@ -3,7 +3,7 @@
 Battle simulator for Last War: Survival, running entirely in your browser: https://mrbuds.github.io/LastWarSim/
 
 - Your battle reports (the game's `MailContents` folder on PC) are read on your device and never sent. Visits are counted anonymously and without cookies by [GoatCounter](https://www.goatcounter.com).
-- The page suggests the best teams against the three Code Bosses, the Giant Sandworm, the Crystal Boss, the Season 5 enemies, the Doom Walker and the Zombie Invasion bosses.
+- The page suggests the best teams against the three Code Bosses, the Alliance Drill bosses (Giant Sandworm, Plague Marauder, Marshal's Guard and the mutants of new servers), the Crystal Boss, the Season 5 enemies, the Doom Walker and the Zombie Invasion bosses.
 - It never acts on the game.
 
 ## Source code

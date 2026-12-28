@@ -8,7 +8,6 @@ from lastwarsim.game.boss import account as boss, engine as arena
 from lastwarsim.game.battle import cartes, compte, invasion, match, natif, saison5, simulate as combat
 from lastwarsim.game.battle import journal as ct
 LORD = compte.LORD
-WORM = 1020100
 CHIPS = range(710000, 750000)
 DEPLOYED = {out: kind for kind, pairs in compte.DEPLOYED.items() for _, out in pairs}
 FEVER = {'75174': 0.05, '75973': 0.06}
@@ -173,7 +172,7 @@ def combat_of(target, team, drone=None, fever=False, worn=None, seed=None, start
     if kind in CODES:
         return codeboss(kind, team, drone, fever, worn, seed, start)
     crystal = kind == 'cristal'
-    played = _fight(start, seed, lambda: simulated(fight(team, drone, fever, rally=not crystal, worn=worn), seed, mode=kind, monster_id=kind if crystal else str(WORM + level // 10)))
+    played = _fight(start, seed, lambda: simulated(fight(team, drone, fever, rally=not crystal, worn=worn), seed, mode=kind if crystal else 'ver', monster_id=kind if crystal else match.drill_monster(match.drill_code(kind, level))))
     units, dealt, dead = (played.units, played.dealt, played.dead)
     ours = [i for i in units if i <= 5]
     seconds = (30.0 if crystal else 180.0) if any((i not in dead for i in ours)) else max((dead[i] for i in ours)) / 1000

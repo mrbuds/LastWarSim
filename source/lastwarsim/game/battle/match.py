@@ -10,6 +10,7 @@ OURS, THEIRS = ((1, 2, 3, 4, 5, 13), (6, 7, 8, 9, 10, 14))
 PAIRED = (714, 744)
 FLAWLESS = 5000.0
 SPEED = 0.4
+DRILL = {'ver': (1020100, 10, range(10, 131, 10)), 'maraudeur': (1030100, 10, range(10, 121, 10)), 'garde': (1020000, 1, range(1, 13)), 'mutant': (1021000, 1, range(1, 25))}
 MONSTERS = {'s5_monster_dancer_name': 'danseur', '300602': 'elite', 'season_s4_monster_lang_name': 'elite', 'activity_Sara_008': 'oninjas', 'monster_boss_name_001': 'marcheur', '300550': 'zombie'}
 
 def heroes(units, side):
@@ -228,6 +229,18 @@ def _side(entry, account):
             if entry.get('account') and str(((content.get('ext.player') or {}).get(key) or {}).get('uid') or '') == str(entry['account']):
                 return attacking
     return None
+
+def drill_code(kind, level):
+    return str(level) if kind == 'ver' else f'{kind}:{level}'
+
+def drill_boss(code):
+    kind, _, level = str(code).rpartition(':')
+    return (kind or 'ver', int(level))
+
+def drill_monster(code):
+    kind, level = drill_boss(code)
+    before, step, _ = DRILL[kind]
+    return str(before + level // step)
 
 def load(entries, account, reserve=False):
     first = entries[0]
