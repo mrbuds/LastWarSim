@@ -1,4 +1,5 @@
 import functools
+import itertools
 from .journal import enemy_slot, stat_of
 LF_OURS = 600.0
 MORALE_CAP = 2.0
@@ -10,7 +11,49 @@ def soldier_factor(unit, default=LF_OURS, team=()):
     attack, capacity = (stat_of(unit, '50068'), stat_of(unit, '50079'))
     if not attack or not capacity:
         return default
+    count = float(unit.get('maxSoldierCount') or 0)
+    if count >= 2:
+        mixed = _mixed(int(count), *(stat_of(unit, total) - count * stat_of(unit, each, 0) for total, each in (('50066', '50065'), ('50068', '50067'), ('50070', '50069'))))
+        if mixed:
+            return mixed
     return _tier(attack, capacity, stat_of(unit, '50067'), float(unit.get('black') or capacity), float(unit.get('maxSoldierCount') or 0), default, frozenset(team))
+
+@functools.lru_cache(maxsize=4096)
+def _mixed(count, health, attack, defence):
+    levels = _soldiers()
+    if min((abs(count * a - attack) for _, a, _, _ in levels)) < 0.05:
+        return None
+    found = set()
+    for size in (2, 3):
+        for kinds in itertools.combinations(levels, size):
+            (h1, a1, *_), (h3, a3, *_) = (kinds[0], kinds[-1])
+            if size == 2:
+                numbers = (round((attack - count * a3) / (a1 - a3)),)
+            else:
+                h2, a2 = kinds[1][:2]
+                whole, p, q = ((h1 - h3) * (a2 - a3) - (h2 - h3) * (a1 - a3), health - count * h3, attack - count * a3)
+                if abs(whole) < 1e-09:
+                    continue
+                numbers = (round((p * (a2 - a3) - q * (h2 - h3)) / whole), round(((h1 - h3) * q - (a1 - a3) * p) / whole))
+            numbers += (count - sum(numbers),)
+            if min(numbers) < 1:
+                continue
+            sums = [sum((n * kind[k] for n, kind in zip(numbers, kinds))) for k in range(4)]
+            if abs(sums[0] - health) < 0.4 and abs(sums[1] - attack) < 0.02 and (abs(sums[2] - defence) < 0.02):
+                found.add(sums[3] / count)
+        if found:
+            break
+    return found.pop() if len(found) == 1 else None
+
+@functools.lru_cache(maxsize=1)
+def _soldiers():
+    from .journal import table
+    out = []
+    for row in table('lw_soldier').values():
+        values = dict((part.split(';') for part in str(row['soldier_effect_number']).split('|'))) if str(row.get('type')) == '1' else {}
+        if '50067' in values:
+            out.append((float(values['50065']), float(values['50067']), float(values['50069']), float(row['level_factor'])))
+    return sorted(out, key=lambda kind: kind[1])
 
 @functools.lru_cache(maxsize=4096)
 def _tier(attack, capacity, bonus, origin, now, default, team):
