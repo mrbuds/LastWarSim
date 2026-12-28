@@ -4,13 +4,18 @@ BASE_RATES = ('50', '56')
 REINFORCED = 'renfort'
 GARRISON = '94043'
 BASE, BASE_REINFORCED = ('base', 'base_renfort')
-ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), 8: (('72',), ('73',)), 14: (('72',), ('73',)), BASE: (('72', '59', '61'), ('73', '52')), BASE_REINFORCED: (('72', '59', '61'), ('73', '58'))}
+FIELD = 'terrain'
+UNNAMED_BUILDING = 45
+THRONE = 13
+ROLE_RATES = {11: (('72', '77'), ('73', '77')), 9: (('72', '59', '61'), ('73', '52')), REINFORCED: (('72', '59', '61'), ('73', '58')), 10: (('72',), ('73', '58')), 20: (('72',), ('73', '58')), UNNAMED_BUILDING: (('72',), ('73', '58')), FIELD: (('72',), ('73',)), THRONE: (('72',), ('73', '58')), 8: (('72',), ('73',)), 14: (('72',), ('73',)), BASE: (('72', '59', '61'), ('73', '52')), BASE_REINFORCED: (('72', '59', '61'), ('73', '58'))}
 TRIAL = 53
 ROLE_RATES[TRIAL] = ROLE_RATES[11]
-CAMP_RATES = {8: ('75350', '75351'), **dict.fromkeys((BASE, BASE_REINFORCED), (None, GARRISON))}
+CAMP_RATES = {8: ('75350', '75351'), **dict.fromkeys((9, REINFORCED, BASE, BASE_REINFORCED, THRONE), (None, GARRISON))}
 TRAIN, TRAIN_RATE = (14, {'751': 1.0, '752': 2.0})
-ZONE_ATTACK = {kind: ('75170', '75976') for kind in (9, REINFORCED, 10, 20)}
-ZONE_ATTACK |= dict.fromkeys((BASE, BASE_REINFORCED), ('75174',))
+ZONE_ATTACK = {kind: ('75170', '75976') for kind in (9, REINFORCED, 10, 20, UNNAMED_BUILDING)}
+ZONE_ATTACK |= dict.fromkeys((BASE, BASE_REINFORCED, FIELD, THRONE), ('75174',))
+ZONED = (BASE, BASE_REINFORCED, FIELD, THRONE)
+ZONE_DEFENCE = '75274'
 HOME_ATTACK, AWAY_ATTACK = ('75175', '75176')
 AWAY = ('ext.attackerAway', 'ext.defenderAway')
 ACTIVE_GARRISON = 'ext.garrison'
@@ -34,30 +39,32 @@ def reinforced(content):
 
 def battle_type(content):
     kind = content.get('ext.battleType')
-    return BASE if kind in (None, 0) and content.get('ext.battlePointOwnerUid') else kind
+    if kind in (None, 0) and 'ext.battlePointOwnerUid' in content:
+        return BASE if content['ext.battlePointOwnerUid'] else FIELD
+    return kind
 
 def content_of(data):
     return data.get('content') or {'ext.battleType': ((data.get('summary') or {}).get('ext') or {}).get('battleType')}
 
 def local(content):
-    return (*(bool(content.get(k)) for k in AWAY), content.get(ACTIVE_GARRISON, True))
+    return (*(bool(content.get(k)) for k in AWAY), content.get(ACTIVE_GARRISON, battle_type(content) != 9))
 
-def garrison(unit, hero_type):
+def garrison(unit, hero_type, role='58'):
     from .compte import max_hp
     from .journal import effect_of
     effect = effect_of(unit)
-    without = max_hp(effect, hero_type, False, ('73', '58'))
+    without = max_hp(effect, hero_type, False, ('73', role))
     extra = effect.get('50006', 0.0) * (1.0 + effect.get('75060', 0.0)) * effect.get(GARRISON, 0.0)
     return not extra or abs(unit['maxHp'] - without - extra) < abs(unit['maxHp'] - without)
 
-def place(units, homes):
+def place(units, homes, role='58'):
     from .journal import effect_of
     out = {}
     for name, home, slots in zip(AWAY, homes, (range(1, 6), range(6, 11))):
         here = next((effect_of(u).get(SERVER) for i, u in units.items() if int(i) in slots), None)
         out[name] = bool(home and here and (int(here) != int(home)))
     held = next(((u, _hero_type(u)) for i, u in units.items() if 6 <= int(i) <= 10 and u.get('maxHp') and ('50066' in effect_of(u))), None)
-    return {**out, ACTIVE_GARRISON: garrison(*held) if held else True}
+    return {**out, ACTIVE_GARRISON: garrison(*held, role) if held else True}
 
 def _hero_type(unit):
     return {'1': 'tank', '2': 'missile', '3': 'air'}.get(str((table('lw_hero').get(str(unit.get('heroId'))) or {}).get('army_type')))
@@ -73,8 +80,8 @@ def _rate(stats, family, spot, hero_type):
     suffixes = BASE_RATES + TYPE_SUFFIX[hero_type] + ROLE_RATES[CONTEXT][1 if enemy else 0]
     if base and (not enemy) and stats.get(GARRISON_BONUS):
         suffixes += (RALLY_RATE,)
-    zone = ZONE_ATTACK.get(CONTEXT, ()) if family == '751' else ()
-    if base and family == '751':
+    zone = ZONE_ATTACK.get(CONTEXT, ()) if family == '751' else (ZONE_DEFENCE,) if CONTEXT in ZONED else ()
+    if CONTEXT in ZONED and family == '751':
         zone += (AWAY_ATTACK if LOCAL[enemy] else HOME_ATTACK,)
     own = CAMP_RATES[CONTEXT][1 if enemy else 0] if CONTEXT in CAMP_RATES else None
     camp = 0.0 if own == GARRISON and (not LOCAL[2]) else stats.get(own, 0.0)
@@ -94,7 +101,7 @@ def _attack_fixed(buffs, attacker, caster, mine, magic):
             else:
                 flat = get(cb.WEAPON_ATTACK, 0.0) + get(cb.OVERLORD_ATTACK, 0.0)
                 scaled = attacker['50015'] - flat + (1 + get(cb.SOLDIER_BONUS, 0.6)) * attacker['50068'] + _rate(attacker, '751', caster, mine) * attacker['50007'] - get(cb.HERO_ATTACK, 0.0)
-            keys = [k for k in cb.COMMON_ADD + (cb.MAGIC_ADD if magic else cb.PHYSICAL_ADD) + cb.REPORT_TYPE_ADD.get(mine, ()) if k not in IGNORED_BONUS or (k == WAR_FEVER and CONTEXT in (BASE, BASE_REINFORCED)) or (k == '75953' and CONTEXT == TRIAL and (not fm.enemy_slot(caster)))]
+            keys = [k for k in cb.COMMON_ADD + (cb.MAGIC_ADD if magic else cb.PHYSICAL_ADD) + cb.REPORT_TYPE_ADD.get(mine, ()) if k not in IGNORED_BONUS or (k == WAR_FEVER and CONTEXT in ZONED) or (k == '75953' and CONTEXT == TRIAL and (not fm.enemy_slot(caster)))]
             found = (flat, scaled, 1 + get('75160', 0.0), fm.SOLDIER_SHARE.get(caster, 1.0), get('50007', 0.0), 1 + sum((get(k, 0.0) for k in keys)) + get(GARRISON_BONUS, 0.0), get('76000', 0.0), get('76002' if magic else '76001', 0.0), get('71058', 0.0), get(cb.COUNTER_DAMAGE, 0.0), cb.COUNTERED_BY.get(mine), cb.COUNTER_FACTOR)
         known = buffs.fixed[key] = (attacker, found)
     return known[1]

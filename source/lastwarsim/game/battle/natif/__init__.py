@@ -206,10 +206,10 @@ def _mults(units, factors, settings):
     return out
 
 def _morales(units, moral):
-    from .. import formule as fm, moral as moral_rules
+    from .. import formule as fm, moral as moral_rules, pvp
     if fm.FORMULA != 'pvp':
         return dict.fromkeys(units, (0.0, 1.0))
-    cards = {i: moral_rules.card_share(unit) for i, unit in units.items()}
+    cards = {i: 1.0 if pvp.CONTEXT == moral_rules.ARENA else moral_rules.card_share(unit) for i, unit in units.items()}
     return {i: ((moral if i <= 5 or i == 13 else 1.0 / moral if moral else 0.0) * card, card) for i, card in cards.items()}
 
 def _refresh(sheet, data, monster_id, units, factors, settings, rng):

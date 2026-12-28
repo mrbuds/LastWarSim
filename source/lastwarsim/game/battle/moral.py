@@ -74,6 +74,7 @@ def sides(units, lf_ours, lf_enemy, cards=True):
 def card_share(unit):
     bonus = 1.0 + stat_of(unit, '50080')
     return (bonus + stat_of(unit, '76400')) / bonus
+ARENA = 11
 
 def boss_morale(units, enemy_level):
     units = {i: u for i, u in units.items() if int(i) != 13}
