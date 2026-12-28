@@ -170,9 +170,9 @@ def _pve(i, unit, stats):
             struck = [1.0, scaled, flat, 1 + get('75260'), get('75251'), fm.SOLDIER_SHARE.get(i, 1.0), get('76050'), get('76051'), get('76052'), get('76053'), get('76056'), get('76100'), get('76101'), get('76102'), get('76057'), get('76058'), get('76059'), get('76150'), get(fm._BY_TYPE.get(foe, ('', '', ''))[2])]
         elif not _harmless():
             raise Unsupported('fiche incomplète : unité %s (héros %s)' % (i, unit.get('heroId')))
-        struck.append(get('50152'))
+        struck += [get('50152'), get('71059')]
     else:
-        struck.append(0.0)
+        struck += [0.0, 0.0]
         if stats.get('50007'):
             monster = [1.0, 1 + get('75150'), 1 + get('75160'), get('75950'), get('75951'), get('75952'), get('76000'), get('76001'), get('76002')]
         elif stats.get('50015') and (not _harmless()):

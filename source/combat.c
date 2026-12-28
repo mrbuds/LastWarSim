@@ -82,7 +82,7 @@ typedef struct {                                        /* one unit in a fight a
     double att_ok, base, flat, form, bonus[2], less, less1[2], ignored, share, team, held, counter, param;           /* one of our heroes hits */
     double def, raw, cut, cut1[2], more, more1, by_type[4], res, res1[2], shield, boss[4];                           /* a monster is hit */
     double m_ok, m_att, m_form, m_bonus, m_bonus1[2], m_less, m_less1[2];                                            /* a monster hits */
-    double v_ok, v_scaled, v_flat, v_form, v_up, v_share, v_cut, v_cut1[2], v_cut3, v_cut6, v_more, v_more1[2], v_res, v_res1[2], v_shield, v_type, v_held;      /* one of our units is hit */
+    double v_ok, v_scaled, v_flat, v_form, v_up, v_share, v_cut, v_cut1[2], v_cut3, v_cut6, v_more, v_more1[2], v_res, v_res1[2], v_shield, v_type, v_held, v_reverse;      /* one of our units is hit */
 } Pve;
 
 typedef struct {
@@ -337,7 +337,7 @@ static double monster(Fight *f, int caster, int target, double with, double coef
     double taken = most(1 - value(cuts) + (t->v_more + b[MORE]) + (t->v_more1[one] + b[MORE1 + one]), 0.25);
     double resist = most(1 - (t->v_res + b[RES]) - (t->v_res1[one] + b[RES1 + one]), 0.0) / (1 + (t->v_shield + b[SH]) + (v ? t->v_type + b[SH + v] : 0.0));
     double out = attack * attack / (attack + defence) * coef * most(bonus, 1.0) * taken * resist;         /* debuffs cancel damage bonuses, but never go below 100%. Wiki: Formulas.md#5-damage-bonuses */
-    if (m && BEATEN_BY[m] == v) out *= 0.8 - t->v_held;
+    if (m && BEATEN_BY[m] == v) out *= 0.8 - t->v_held; else if (v && BEATEN_BY[v] == m) out *= 1.0 - t->v_reverse;       /* Wiki: Formulas.md#7-type-counter */
     return out;
 }
 /* One of our heroes on a part of a Code Boss. `power` is morale. Wiki: Formulas.md#17-special-modes, Code-Boss.md#the-basics */

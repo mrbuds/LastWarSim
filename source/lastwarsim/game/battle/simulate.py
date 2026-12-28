@@ -664,9 +664,12 @@ def shield_events(units, skills, data, end, monster_id=None):
     for drone in () if chips else (11, 12) if fm.FORMULA == 'pvp' else (11,):
         if drone in known:
             continue
-        first = next((t for a in [r for r in data['replay'] if 'units' in r][0]['actions'] if int(a['casterIndex']) == drone for t in ct.targets_of(a) if t.get('shieldChange', 0) > 0), None)
+        first, chip = next(((t, str(a['skillId'])) for a in [r for r in data['replay'] if 'units' in r][0]['actions'] if int(a['casterIndex']) == drone for t in ct.targets_of(a) if t.get('shieldChange', 0) > 0), (None, None))
+        row = skills.get(chip) or {}
+        rank = next((n for n, b in enumerate(str(row.get('buff') or '').split('|')) if str((buff_table.get(b) or {}).get('type')) == '9'), 0)
+        allies = [i for i in (chip_targets(row, rank, drone, unit_types(units)) if first else ()) if i in units]
         for when in range(0, int(end) + 1, rules.CHIP_SHIELD_PERIOD_MS) if first else ():
-            out.append((Landing.chip(when, 1), drone, tuple((i for i in units if i in camp_slots(drone))), float(first['shieldChange']), when + rules.CHIP_SHIELD_MS, False))
+            out.append((Landing.chip(when, 1), drone, tuple(allies), float(first['shieldChange']), when + rules.CHIP_SHIELD_MS, False))
     return sorted(out)
 
 class Combat:

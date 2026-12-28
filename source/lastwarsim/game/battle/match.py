@@ -10,7 +10,6 @@ OURS, THEIRS = ((1, 2, 3, 4, 5, 13), (6, 7, 8, 9, 10, 14))
 PAIRED = (714, 744)
 FLAWLESS = 5000.0
 SPEED = 0.4
-WORM = range(1020101, 1020114)
 MONSTERS = {'s5_monster_dancer_name': 'danseur', '300602': 'elite', 'season_s4_monster_lang_name': 'elite', 'activity_Sara_008': 'oninjas', 'monster_boss_name_001': 'marcheur', '300550': 'zombie'}
 
 def heroes(units, side):
